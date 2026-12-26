@@ -17,3 +17,9 @@ Contributors to the original code of Report Manager (the Delphi version):
 Code by others, under its own terms (written in the file):
 
   Reportman.Drawing.Forms/DateTimePickerAdvanced.cs: Copyright 2013 by Peter Ringering
+
+Libraries with terms of their own (NuGet packages, not in this repository):
+
+  SIPSorcery (Reportman.DataChannel): BSD 3-Clause, Copyright (c) 2006-2026 Aaron Clauson, with an
+  additional restriction: no use, modification or distribution inside Israel and the Occupied
+  Territories. Its text goes in the package, LICENSE.md.
