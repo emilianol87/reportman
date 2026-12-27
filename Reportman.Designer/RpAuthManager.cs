@@ -75,11 +75,14 @@ namespace Reportman.Designer
         /// </summary>
         public string SchemaAITier { get; private set; } = "Precision";
 
-        /// <summary>The mode of <see cref="SchemaAITier"/>: Fast (the default) or Reasoning.</summary>
+        /// <summary>The mode with a cloud <see cref="SchemaAITier"/>: Fast (the default) or Reasoning.</summary>
         public string SchemaAIMode { get; private set; } = "Fast";
 
         /// <summary>The AI of the user's Agent when <see cref="SchemaAITier"/> is LocalAgent; 0 otherwise.</summary>
         public long SchemaAgentAiId { get; private set; }
+
+        /// <summary>The reasoning levels chosen for the models of the user's Agents (<see cref="AISelectionControl.ChosenEfforts"/>).</summary>
+        public string SchemaAIEfforts { get; private set; } = "";
 
         /// <summary>
         /// Keeps the AI of the local schemas screen (<see cref="SchemaAITier"/>) in reportman_auth.ini, in its own section,
@@ -90,6 +93,20 @@ namespace Reportman.Designer
         /// <param name="agentAiId">The AI of the Agent for LocalAgent; 0 otherwise.</param>
         public void SaveSchemaAI(string tier, string mode, long agentAiId)
         {
+            SaveSchemaAI(tier, mode, agentAiId, SchemaAIEfforts);
+        }
+
+        /// <summary>
+        /// Keeps the AI of the local schemas screen (<see cref="SchemaAITier"/>) in reportman_auth.ini, in its own section,
+        /// without touching the rest of the file.
+        /// </summary>
+        /// <param name="tier">Standard, Precision or LocalAgent.</param>
+        /// <param name="mode">Fast or Reasoning: the one of the cloud's tiers.</param>
+        /// <param name="agentAiId">The AI of the Agent for LocalAgent; 0 otherwise.</param>
+        /// <param name="efforts">The reasoning levels chosen for the models of the Agents (<see cref="AISelectionControl.ChosenEfforts"/>).</param>
+        public void SaveSchemaAI(string tier, string mode, long agentAiId, string efforts)
+        {
+            SchemaAIEfforts = (efforts ?? "").Trim();
             SchemaAITier = string.IsNullOrWhiteSpace(tier) ? "Precision" : tier.Trim();
             SchemaAIMode = string.IsNullOrWhiteSpace(mode) ? "Fast" : mode.Trim();
             SchemaAgentAiId = string.Equals(SchemaAITier, "LocalAgent", StringComparison.OrdinalIgnoreCase) ? agentAiId : 0;
@@ -120,7 +137,8 @@ namespace Reportman.Designer
                 "[" + SchemaAISection + "]",
                 "Tier=" + SchemaAITier,
                 "Mode=" + SchemaAIMode,
-                "AgentAiId=" + SchemaAgentAiId.ToString(System.Globalization.CultureInfo.InvariantCulture)
+                "AgentAiId=" + SchemaAgentAiId.ToString(System.Globalization.CultureInfo.InvariantCulture),
+                "ReasoningEfforts=" + SchemaAIEfforts
             };
         }
 
@@ -942,6 +960,7 @@ namespace Reportman.Designer
                 SchemaAITier = GetIniValue(values, SchemaAISection, "Tier", SchemaAITier);
                 SchemaAIMode = GetIniValue(values, SchemaAISection, "Mode", SchemaAIMode);
                 SchemaAgentAiId = long.TryParse(GetIniValue(values, SchemaAISection, "AgentAiId", "0"), out var schemaAgent) ? schemaAgent : 0;
+                SchemaAIEfforts = GetIniValue(values, SchemaAISection, "ReasoningEfforts", "");
 
                 IsLoggedIn = !string.IsNullOrEmpty(Token);
                 if (IsLoggedIn)
@@ -1114,7 +1133,8 @@ namespace Reportman.Designer
 
         /// <summary>
         /// GET /api/agent/databases → { aiEndpoints: [...] }
-        /// Returns agents as list of "Name (AgentName)=id|secret|isOnline"
+        /// Returns agents as list of "Name (AgentName)=id|secret|isOnline|levels|default level": the reasoning levels the
+        /// model takes, separated by commas, and the one it uses by itself; both empty when the Agent does not say them.
         /// </summary>
         public async Task<List<string>> GetUserAgentsAsync()
         {
@@ -1129,39 +1149,51 @@ namespace Reportman.Designer
                     var response = await client.GetAsync(HUB_API_URL + "/api/agent/databases");
                     Log("GetUserAgents: " + (int)response.StatusCode);
                     if (response.IsSuccessStatusCode)
-                    {
-                        var json = await response.Content.ReadAsStringAsync();
-                        using (var doc = JsonDocument.Parse(json))
-                        {
-                            JsonElement endpoints;
-                            if (doc.RootElement.TryGetProperty("aiEndpoints", out endpoints) && endpoints.ValueKind == JsonValueKind.Array)
-                            {
-                                foreach (var item in endpoints.EnumerateArray())
-                                {
-                                    string name = "Agent";
-                                    string agentName = "Agent";
-                                    string id = "0";
-                                    string secret = "";
-                                    bool isOnline = false;
-                                    if (item.TryGetProperty("name", out var n)) name = n.GetString() ?? "Agent";
-                                    if (item.TryGetProperty("agentName", out var an)) agentName = an.GetString() ?? "Agent";
-                                    if (item.TryGetProperty("id", out var idv)) id = idv.GetRawText().Trim('"');
-                                    if (item.TryGetProperty("agentSecret", out var sec)) secret = sec.GetString() ?? "";
-                                    if (item.TryGetProperty("isOnline", out var ol))
-                                    {
-                                        if (ol.ValueKind == JsonValueKind.True) isOnline = true;
-                                        else if (ol.ValueKind == JsonValueKind.String) isOnline = string.Equals(ol.GetString(), "true", StringComparison.OrdinalIgnoreCase);
-                                    }
-                                    result.Add(name + " (" + agentName + ")=" + id + "|" + secret + "|" + (isOnline ? "1" : "0"));
-                                }
-                            }
-                        }
-                    }
+                        result = AgentsFromJson(await response.Content.ReadAsStringAsync());
                 }
             }
             catch (Exception ex)
             {
                 Log("GetUserAgents Error: " + ex.Message);
+            }
+            return result;
+        }
+
+        /// <summary>The Agents of an answer of /api/agent/databases, as <see cref="GetUserAgentsAsync"/> returns them.</summary>
+        internal static List<string> AgentsFromJson(string json)
+        {
+            var result = new List<string>();
+            using (var doc = JsonDocument.Parse(json))
+            {
+                JsonElement endpoints;
+                if (doc.RootElement.TryGetProperty("aiEndpoints", out endpoints) && endpoints.ValueKind == JsonValueKind.Array)
+                {
+                    foreach (var item in endpoints.EnumerateArray())
+                    {
+                        string name = "Agent";
+                        string agentName = "Agent";
+                        string id = "0";
+                        string secret = "";
+                        bool isOnline = false;
+                        if (item.TryGetProperty("name", out var n)) name = n.GetString() ?? "Agent";
+                        if (item.TryGetProperty("agentName", out var an)) agentName = an.GetString() ?? "Agent";
+                        if (item.TryGetProperty("id", out var idv)) id = idv.GetRawText().Trim('"');
+                        if (item.TryGetProperty("agentSecret", out var sec)) secret = sec.GetString() ?? "";
+                        if (item.TryGetProperty("isOnline", out var ol))
+                        {
+                            if (ol.ValueKind == JsonValueKind.True) isOnline = true;
+                            else if (ol.ValueKind == JsonValueKind.String) isOnline = string.Equals(ol.GetString(), "true", StringComparison.OrdinalIgnoreCase);
+                        }
+                        var efforts = new List<string>();
+                        if (item.TryGetProperty("reasoningEfforts", out var levels) && levels.ValueKind == JsonValueKind.Array)
+                            foreach (var level in levels.EnumerateArray())
+                                if (level.ValueKind == JsonValueKind.String) efforts.Add(level.GetString());
+                        string defaultEffort = "";
+                        if (item.TryGetProperty("defaultEffort", out var own) && own.ValueKind == JsonValueKind.String) defaultEffort = own.GetString();
+                        result.Add(name + " (" + agentName + ")=" + id + "|" + secret + "|" + (isOnline ? "1" : "0") + "|" +
+                            string.Join(",", efforts) + "|" + defaultEffort);
+                    }
+                }
             }
             return result;
         }

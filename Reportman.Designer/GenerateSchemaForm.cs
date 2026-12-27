@@ -152,7 +152,8 @@ namespace Reportman.Designer
             {
                 RpAuthManager auth = RpAuthManager.Instance;
                 _aiSelection.RestoreProviderSelection(auth.SchemaAITier, auth.SchemaAgentAiId);
-                _aiSelection.SelectedMode = auth.SchemaAIMode;
+                _aiSelection.CloudMode = auth.SchemaAIMode;
+                _aiSelection.ChosenEfforts = auth.SchemaAIEfforts;
             }
             finally
             {
@@ -163,7 +164,7 @@ namespace Reportman.Designer
         private void KeepAI()
         {
             if (!_restoring)
-                RpAuthManager.Instance.SaveSchemaAI(_aiSelection.SelectedTier, _aiSelection.SelectedMode, _aiSelection.AgentAiId);
+                RpAuthManager.Instance.SaveSchemaAI(_aiSelection.SelectedTier, _aiSelection.CloudMode, _aiSelection.AgentAiId, _aiSelection.ChosenEfforts);
         }
 
         private void UpdateState()
@@ -229,6 +230,7 @@ namespace Reportman.Designer
             {
                 client.AgentSecret = _aiSelection.AgentSecret;
                 client.AgentAiId = _aiSelection.AgentAiId;
+                client.ReasoningEffort = _aiSelection.ReasoningEffort;
             }
             client.LogMessage += message => auth.Log(message);
             string mode = _aiSelection.SelectedMode;

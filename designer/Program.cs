@@ -177,6 +177,21 @@ namespace designer
                     return;
                 }
 
+                // designer.exe /reasoningtest [/shots <dir>] [/out <txt>] -> headless checks of the reasoning levels of the
+                // Agents' models: what the AI selection offers and what each request says, against a server made here; the
+                // exit code is 1 when one fails
+                if (HasArg(args, "/reasoningtest"))
+                {
+                    string outFile = GetArgValue(args, "/out");
+                    if (string.IsNullOrEmpty(outFile))
+                        outFile = System.IO.Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "reasoningtest.txt");
+                    int failed;
+                    System.IO.File.WriteAllText(outFile,
+                        Reportman.Designer.DesignerSelfTestReasoning.Run(GetArgValue(args, "/shots"), out failed));
+                    Environment.ExitCode = failed > 0 ? 1 : 0;
+                    return;
+                }
+
                 // designer.exe /generateschematest [/sqlite <copy of a .db>] [/fbini <connections ini with [FBEXAMPLE]>]
                 // [/tokenfile <file> /installid <id>] [/tier Standard|Precision] [/mode Fast|Reasoning] [/domain <text>]
                 // [/out <txt>] -> headless checks of «Generate with AI» of the local schemas: the reads of the generator on

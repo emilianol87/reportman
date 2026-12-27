@@ -154,6 +154,7 @@ namespace Reportman.Designer
                 {
                     client.AgentSecret = ai.AgentSecret;
                     client.AgentAiId = ai.AgentAiId;
+                    client.ReasoningEffort = ai.ReasoningEffort;
                 }
                 client.LogMessage += message => RpAuthManager.Instance.Log(message);
                 // The request is written here, before the first await: later edits do not change it

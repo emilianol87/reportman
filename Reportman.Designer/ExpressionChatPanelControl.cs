@@ -329,42 +329,14 @@ namespace Reportman.Designer
 
                 List<string> agents = await RpAuthManager.Instance.GetUserAgentsAsync();
                 if (InvokeRequired)
-                    Invoke(new Action(() => ApplyLoadedAgents(agents, selectedTier, selectedAgentAiId)));
+                    Invoke(new Action(() => _aiSelectionControl.ApplyUserAgents(agents, selectedTier, selectedAgentAiId)));
                 else
-                    ApplyLoadedAgents(agents, selectedTier, selectedAgentAiId);
+                    _aiSelectionControl.ApplyUserAgents(agents, selectedTier, selectedAgentAiId);
             }
             catch (Exception ex)
             {
                 LogClientMessage("LoadUserAgents Error: " + ex.Message);
             }
-        }
-
-        private void ApplyLoadedAgents(List<string> agents, string selectedTier, long selectedAgentAiId)
-        {
-            _aiSelectionControl.ClearAgentEndpoints();
-            if (agents != null)
-            {
-                foreach (string entry in agents)
-                {
-                    int eq = entry.IndexOf('=');
-                    if (eq <= 0)
-                        continue;
-                    string displayName = entry.Substring(0, eq);
-                    string value = entry.Substring(eq + 1);
-                    string[] parts = value.Split('|');
-                    if (parts.Length < 2)
-                        continue;
-
-                    long agentAiId;
-                    if (!long.TryParse(parts[0], out agentAiId))
-                        agentAiId = 0;
-                    string secret = parts[1];
-                    bool isOnline = parts.Length >= 3 && parts[2] == "1";
-                    if (isOnline)
-                        _aiSelectionControl.AddAgentEndpoint(agentAiId, secret, displayName, true);
-                }
-            }
-            _aiSelectionControl.RestoreProviderSelection(selectedTier, selectedAgentAiId);
         }
 
         private void PromptText_KeyDown(object sender, KeyEventArgs e)
@@ -553,11 +525,13 @@ namespace Reportman.Designer
             {
                 _agentClient.AgentSecret = _aiSelectionControl.AgentSecret;
                 _agentClient.AgentAiId = _aiSelectionControl.AgentAiId;
+                _agentClient.ReasoningEffort = _aiSelectionControl.ReasoningEffort;
             }
             else
             {
                 _agentClient.AgentSecret = "";
                 _agentClient.AgentAiId = 0;
+                _agentClient.ReasoningEffort = "";
             }
         }
 

@@ -589,43 +589,14 @@ namespace Reportman.Designer
                     return;
 
                 if (InvokeRequired)
-                    Invoke(new Action(() => ApplyLoadedAgents(agents, selectedTier, selectedAgentAiId)));
+                    Invoke(new Action(() => _aiSelectionControl.ApplyUserAgents(agents, selectedTier, selectedAgentAiId)));
                 else
-                    ApplyLoadedAgents(agents, selectedTier, selectedAgentAiId);
+                    _aiSelectionControl.ApplyUserAgents(agents, selectedTier, selectedAgentAiId);
             }
             catch (Exception ex)
             {
                 RpAuthManager.Instance.Log("LoadUserAgents Error: " + ex.Message);
             }
-        }
-
-        private void ApplyLoadedAgents(List<string> agents, string selectedTier, long selectedAgentAiId)
-        {
-            _aiSelectionControl.ClearAgentEndpoints();
-            if (agents != null)
-            {
-                foreach (string entry in agents)
-                {
-                    int eq = entry.IndexOf('=');
-                    if (eq <= 0)
-                        continue;
-
-                    string displayName = entry.Substring(0, eq);
-                    string value = entry.Substring(eq + 1);
-                    string[] parts = value.Split('|');
-                    if (parts.Length < 2)
-                        continue;
-
-                    if (!long.TryParse(parts[0], out long agentAiId))
-                        agentAiId = 0;
-                    string secret = parts[1];
-                    bool isOnline = parts.Length >= 3 && parts[2] == "1";
-                    if (isOnline)
-                        _aiSelectionControl.AddAgentEndpoint(agentAiId, secret, displayName, true);
-                }
-            }
-
-            _aiSelectionControl.RestoreProviderSelection(selectedTier, selectedAgentAiId);
         }
 
         private static bool TryParseAICompletionRequest(string payload, out string requestId,
@@ -785,11 +756,13 @@ namespace Reportman.Designer
                 {
                     _agentClient.AgentSecret = _aiSelectionControl.AgentSecret;
                     _agentClient.AgentAiId = _aiSelectionControl.AgentAiId;
+                    _agentClient.ReasoningEffort = _aiSelectionControl.ReasoningEffort;
                 }
                 else
                 {
                     _agentClient.AgentSecret = "";
                     _agentClient.AgentAiId = 0;
+                    _agentClient.ReasoningEffort = "";
                 }
 
                 JsonDocument result = await _agentClient.SuggestSqlAsync(

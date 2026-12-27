@@ -20,11 +20,19 @@ export type DesignerAiScope = "report" | "sql" | "expression" | "schemas";
 /** The provider and mode one assistant uses (the usage header's selectors). */
 export interface DesignerAiSelection {
   readonly provider: Signal<string>;
+  /** Fast or Reasoning: with a local agent, what its reasoning level counts as. */
   readonly mode: Signal<string>;
   /** False with a local agent: nothing is charged. */
   readonly consumesCredits: Signal<boolean>;
   setProvider(value: string): void;
   setMode(value: string): void;
+  /**
+   * What the mode selector offers with this provider and what is chosen: the cloud's modes, or the reasoning
+   * levels the model of a local agent takes. A host without them gets {@link DesignerAi.modes} and `mode`.
+   */
+  readonly reasoningOptions?: Signal<DesignerAiOption[]>;
+  readonly reasoning?: Signal<string>;
+  setReasoning?(value: string): void;
 }
 
 /** The pages the account menu opens, as the Delphi designer's TFRpLoginFrame does. */
@@ -202,6 +210,7 @@ export interface DesignerAiExpressionContext {
 export interface DesignerAi {
   // ---- settings the usage header shows ----
   readonly providers: Signal<DesignerAiOption[]>;
+  /** The modes of the cloud's providers; each assistant's own choices, in {@link DesignerAiSelection.reasoningOptions}. */
   readonly modes: Signal<DesignerAiOption[]>;
   /**
    * The provider and mode of one assistant, remembered by the host (always the same object for a

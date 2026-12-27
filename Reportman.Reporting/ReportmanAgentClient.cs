@@ -118,6 +118,12 @@ namespace Reportman.Reporting
         public long AgentAiId { get; set; }
 
         /// <summary>
+        /// Gets or sets how much the model of the Agent reasons: one of the levels it takes (see <see cref="ReasoningLevels"/>).
+        /// Sent only with the LocalAgent tier, when specified; the cloud's tiers have only the mode of each request.
+        /// </summary>
+        public string ReasoningEffort { get; set; }
+
+        /// <summary>
         /// Gets or sets the language sent in the <c>Accept-Language</c> header (for example <c>"es"</c>):
         /// the cloud writes its messages, errors included, in it. Empty to send none (English).
         /// </summary>
@@ -430,6 +436,8 @@ namespace Reportman.Reporting
 
             if (!string.IsNullOrEmpty(AgentSecret)) dict["agentSecret"] = AgentSecret;
             if (AgentAiId != 0) dict["agentAiId"] = AgentAiId;
+            if (!string.IsNullOrEmpty(ReasoningEffort) && string.Equals(AITier, "LocalAgent", StringComparison.OrdinalIgnoreCase))
+                dict["reasoningEffort"] = ReasoningEffort;
             if (!string.IsNullOrEmpty(ApiKey)) dict["apiKey"] = ApiKey;
             if (!string.IsNullOrEmpty(RuntimeDb)) dict["runtime"] = RuntimeDb;
 

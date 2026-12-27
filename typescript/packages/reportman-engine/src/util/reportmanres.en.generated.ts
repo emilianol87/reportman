@@ -2079,4 +2079,12 @@ export const REPORTMANRES_EN: readonly string[] = [
   "Password of the connection %s:",
   "This Windows user cannot read the password stored for this connection. It will be saved ciphered for you in the connections file and it will not be asked again.",
   "The connection %s needs its password.",
+  "No reasoning",
+  "Minimal",
+  "Low",
+  "Medium",
+  "High",
+  "Very high",
+  "Maximum",
+  "With reasoning",
 ];

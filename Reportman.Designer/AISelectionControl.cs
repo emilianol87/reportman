@@ -4,6 +4,7 @@ using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.Threading.Tasks;
 using System.Windows.Forms;
+using Reportman.Reporting;
 
 namespace Reportman.Designer
 {
@@ -52,7 +53,8 @@ namespace Reportman.Designer
         /// </summary>
         public event EventHandler ProviderChanged;
         /// <summary>
-        /// Occurs when the selected mode changes (<see cref="SelectedMode"/>): a screen that keeps its own choice saves it.
+        /// Occurs when the selected mode or reasoning level changes (<see cref="SelectedMode"/>, <see cref="ReasoningEffort"/>):
+        /// a screen that keeps its own choice saves it. Changing the provider fills the list again without this event.
         /// </summary>
         public event EventHandler ModeChanged;
 
@@ -96,14 +98,80 @@ namespace Reportman.Designer
         }
 
         /// <summary>
-        /// Gets or sets the selected AI agent execution mode (Fast or Reasoning).
+        /// Gets or sets the selected AI agent execution mode (Fast or Reasoning). With an Agent, what its reasoning level
+        /// counts as; setting it then selects the level that mode stands for.
         /// </summary>
         [System.ComponentModel.Browsable(false)]
         [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
         public string SelectedMode
         {
-            get { return _comboMode.SelectedIndex == 1 ? "Reasoning" : "Fast"; }
-            set { _comboMode.SelectedIndex = string.Equals(value, "Reasoning", StringComparison.OrdinalIgnoreCase) ? 1 : 0; }
+            get
+            {
+                bool reasoning = _levels == null ? _comboMode.SelectedIndex == 1 : ReasoningLevels.IsReasoning(_levels[_comboMode.SelectedIndex], _levels);
+                return reasoning ? "Reasoning" : "Fast";
+            }
+            set
+            {
+                bool reasoning = string.Equals(value, "Reasoning", StringComparison.OrdinalIgnoreCase);
+                if (_levels == null)
+                    _comboMode.SelectedIndex = reasoning ? 1 : 0;
+                else
+                    _comboMode.SelectedIndex = IndexOfLevel(ReasoningLevels.ForMode(reasoning, _levels, _defaultLevel));
+            }
+        }
+
+        /// <summary>
+        /// Gets the reasoning level selected for the model of the Agent (one of the codes of <see cref="ReasoningLevels"/>);
+        /// empty with a cloud provider, which only has <see cref="SelectedMode"/>.
+        /// </summary>
+        public string ReasoningEffort
+        {
+            get { return _levels == null ? "" : _levels[_comboMode.SelectedIndex]; }
+        }
+
+        /// <summary>
+        /// Gets or sets the mode of the cloud providers (Fast or Reasoning), also while an Agent is selected: the one that
+        /// comes back with them. Setting it does not raise <see cref="ModeChanged"/>.
+        /// </summary>
+        [System.ComponentModel.Browsable(false)]
+        [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
+        public string CloudMode
+        {
+            get { return _cloudReasoning ? "Reasoning" : "Fast"; }
+            set
+            {
+                _cloudReasoning = string.Equals(value, "Reasoning", StringComparison.OrdinalIgnoreCase);
+                FillModes();
+            }
+        }
+
+        /// <summary>
+        /// Gets or sets the reasoning levels the user chose, by the AI of the Agent: <c>12=high,15=low</c>. For a screen that
+        /// keeps its own choice. Setting it does not raise <see cref="ModeChanged"/>.
+        /// </summary>
+        [System.ComponentModel.Browsable(false)]
+        [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
+        public string ChosenEfforts
+        {
+            get
+            {
+                var list = new List<string>();
+                foreach (var pair in _chosenEfforts)
+                    list.Add(pair.Key.ToString(System.Globalization.CultureInfo.InvariantCulture) + "=" + pair.Value);
+                return string.Join(",", list);
+            }
+            set
+            {
+                _chosenEfforts.Clear();
+                foreach (string entry in (value ?? "").Split(','))
+                {
+                    string[] parts = entry.Split('=');
+                    long id;
+                    if (parts.Length == 2 && long.TryParse(parts[0], out id) && ReasoningLevels.Rank(parts[1]) >= 0)
+                        _chosenEfforts[id] = parts[1].Trim();
+                }
+                FillModes();
+            }
         }
 
         /// <summary>
@@ -144,6 +212,7 @@ namespace Reportman.Designer
             _comboProvider.SelectedIndexChanged += (s, e) =>
             {
                 UpdateGaugeVisibility();
+                FillModes();
                 ProviderChanged?.Invoke(this, EventArgs.Empty);
             };
 
@@ -153,7 +222,16 @@ namespace Reportman.Designer
             // Reasoning by default: Fast changed the data right, but laid out a new column over another
             // one (the onboarding test of 07-11-2026); a mode the user chose stays (SelectedMode)
             _comboMode.SelectedIndex = 1;
-            _comboMode.SelectedIndexChanged += (s, e) => ModeChanged?.Invoke(this, EventArgs.Empty);
+            _comboMode.SelectedIndexChanged += (s, e) =>
+            {
+                if (_fillingModes || _comboMode.SelectedIndex < 0)
+                    return;
+                if (_levels == null)
+                    _cloudReasoning = _comboMode.SelectedIndex == 1;
+                else
+                    _chosenEfforts[_levelsAgentAiId] = _levels[_comboMode.SelectedIndex];
+                ModeChanged?.Invoke(this, EventArgs.Empty);
+            };
 
             // Credit gauge panel (custom painted circle)
             _panelGauge = new Panel
@@ -255,6 +333,79 @@ namespace Reportman.Designer
             wrapper.Controls.Add(_panelInference, 0, 0);
 
             this.Controls.Add(wrapper);
+        }
+
+        /// <summary>
+        /// The modes of a cloud provider, or the reasoning levels of the selected Agent's model, with the one to use selected:
+        /// the one the user chose for that model, else the one the cloud's mode stands for.
+        /// </summary>
+        private void FillModes()
+        {
+            int agent = _comboProvider.SelectedIndex - 2;
+            // While the Agents are loaded again none is selected: what was offered stays until the provider is restored
+            if (_comboProvider.SelectedIndex < 0 || agent >= _agentEndpoints.Count)
+                return;
+            _fillingModes = true;
+            _comboMode.BeginUpdate();
+            try
+            {
+                _comboMode.Items.Clear();
+                if (agent < 0)
+                {
+                    _levels = null;
+                    _comboMode.Items.AddRange(new object[] { DesignerText.Tr(1520), DesignerText.Tr(1521) });
+                    _comboMode.SelectedIndex = _cloudReasoning ? 1 : 0;
+                    return;
+                }
+                AgentEndpointInfo info = _agentEndpoints[agent];
+                _levels = info.Levels;
+                _defaultLevel = info.DefaultLevel;
+                _levelsAgentAiId = info.AgentAiId;
+                bool onOff = ReasoningLevels.IsOnOff(_levels);
+                foreach (string level in _levels)
+                    _comboMode.Items.Add(LevelName(level, onOff));
+                string chosen;
+                _comboMode.SelectedIndex = IndexOfLevel(_chosenEfforts.TryGetValue(info.AgentAiId, out chosen)
+                    ? ReasoningLevels.Closest(chosen, _levels)
+                    : ReasoningLevels.ForMode(_cloudReasoning, _levels, _defaultLevel));
+            }
+            finally
+            {
+                _comboMode.EndUpdate();
+                _fillingModes = false;
+            }
+        }
+
+        /// <summary>The texts the mode list offers, for the checks of the designer.</summary>
+        internal string ModeTexts
+        {
+            get
+            {
+                var texts = new List<string>();
+                foreach (object item in _comboMode.Items)
+                    texts.Add(item.ToString());
+                return string.Join("|", texts);
+            }
+        }
+
+        /// <summary>Selects a place of the mode list as the user does, for the checks of the designer.</summary>
+        internal void SelectModeIndex(int index)
+        {
+            _comboMode.SelectedIndex = index;
+        }
+
+        private int IndexOfLevel(string level)
+        {
+            for (int i = 0; i < _levels.Count; i++)
+                if (_levels[i] == level)
+                    return i;
+            return 0;
+        }
+
+        /// <summary>The strings 2076-2082 are the names of the levels in their order, and 2083 «With reasoning».</summary>
+        private static string LevelName(string level, bool onOff)
+        {
+            return DesignerText.Tr(onOff && level != ReasoningLevels.None ? 2083 : 2076 + ReasoningLevels.Rank(level));
         }
 
         private void UpdateGaugeVisibility()
@@ -552,8 +703,31 @@ namespace Reportman.Designer
         /// </summary>
         public void AddAgentEndpoint(long agentAiId, string agentSecret, string displayName, bool isOnline)
         {
+            AddAgentEndpoint(agentAiId, agentSecret, displayName, isOnline, null, null);
+        }
+
+        /// <summary>
+        /// Add an agent endpoint to the Provider combo (only if online), with the reasoning levels its model takes.
+        /// </summary>
+        /// <param name="agentAiId">The AI of the Agent.</param>
+        /// <param name="agentSecret">The secret of the Agent.</param>
+        /// <param name="displayName">The name in the list.</param>
+        /// <param name="isOnline">False leaves it out.</param>
+        /// <param name="reasoningEfforts">The levels (<see cref="ReasoningLevels"/>); null or empty when the Agent does not say
+        /// them: with and without reasoning are offered.</param>
+        /// <param name="defaultEffort">The one the model uses by itself; empty when unknown.</param>
+        public void AddAgentEndpoint(long agentAiId, string agentSecret, string displayName, bool isOnline,
+            IEnumerable<string> reasoningEfforts, string defaultEffort)
+        {
             if (!isOnline) return;
-            var info = new AgentEndpointInfo { AgentAiId = agentAiId, AgentSecret = agentSecret, DisplayName = displayName };
+            var info = new AgentEndpointInfo
+            {
+                AgentAiId = agentAiId,
+                AgentSecret = agentSecret,
+                DisplayName = displayName,
+                Levels = ReasoningLevels.Known(reasoningEfforts),
+                DefaultLevel = defaultEffort
+            };
             _agentEndpoints.Add(info);
             _comboProvider.Items.Add(displayName);
         }
@@ -562,6 +736,13 @@ namespace Reportman.Designer
         /// Restore previous provider selection after reloading agents.
         /// </summary>
         public void RestoreProviderSelection(string selectedTier, long selectedAgentAiId)
+        {
+            SelectProvider(selectedTier, selectedAgentAiId);
+            // The same place of the list may be now another Agent, or the same one with other levels
+            FillModes();
+        }
+
+        private void SelectProvider(string selectedTier, long selectedAgentAiId)
         {
             if (selectedAgentAiId > 0)
             {
@@ -624,10 +805,10 @@ namespace Reportman.Designer
         }
 
         /// <summary>
-        /// The Agents of <see cref="RpAuthManager.GetUserAgentsAsync"/> («name=id|secret|isOnline») that are
-        /// online go to the provider list, then the provider is selected again.
+        /// The Agents of <see cref="RpAuthManager.GetUserAgentsAsync"/> («name=id|secret|isOnline|levels|default level»)
+        /// that are online go to the provider list, then the provider is selected again.
         /// </summary>
-        private void ApplyUserAgents(List<string> agents, string selectedTier, long selectedAgentAiId)
+        internal void ApplyUserAgents(List<string> agents, string selectedTier, long selectedAgentAiId)
         {
             ClearAgentEndpoints();
             if (agents != null)
@@ -646,7 +827,8 @@ namespace Reportman.Designer
                     if (!long.TryParse(parts[0], out agentAiId))
                         agentAiId = 0;
                     bool isOnline = parts.Length >= 3 && parts[2] == "1";
-                    AddAgentEndpoint(agentAiId, parts[1], displayName, isOnline);
+                    AddAgentEndpoint(agentAiId, parts[1], displayName, isOnline,
+                        parts.Length >= 4 ? parts[3].Split(',') : null, parts.Length >= 5 ? parts[4] : "");
                 }
             }
             RestoreProviderSelection(selectedTier, selectedAgentAiId);
@@ -738,6 +920,17 @@ namespace Reportman.Designer
             public long AgentAiId;
             public string AgentSecret;
             public string DisplayName;
+            public IReadOnlyList<string> Levels;
+            public string DefaultLevel;
         }
+
+        // What the mode list offers: the levels of the selected Agent's model, or null with the two modes of the cloud
+        private IReadOnlyList<string> _levels;
+        private string _defaultLevel;
+        private long _levelsAgentAiId;
+        private bool _fillingModes;
+        // The mode of the cloud providers and the level chosen for each model, kept while another one is selected
+        private bool _cloudReasoning = true;
+        private readonly SortedDictionary<long, string> _chosenEfforts = new SortedDictionary<long, string>();
     }
 }

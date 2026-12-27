@@ -90,6 +90,9 @@ export class DesignerAiBridgeService implements DesignerAi {
         consumesCredits: s.consumesCredits,
         setProvider: (value: string) => s.setProvider(value),
         setMode: (value: string) => s.setMode(value as AiMode),
+        reasoningOptions: computed(() => this.aiConfig.reasoningOptions(scope).map((o) => ({ value: o.value, label: o.label }))),
+        reasoning: computed(() => s.effort() ?? s.mode()),
+        setReasoning: (value: string) => (s.levels() ? s.setEffort(value) : s.setMode(value as AiMode)),
       };
       this.selections.set(scope, found);
     }

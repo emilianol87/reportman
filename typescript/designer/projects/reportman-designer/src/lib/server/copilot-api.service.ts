@@ -358,16 +358,17 @@ export class CopilotApiService {
 
   // ---- plumbing ----
 
-  /** Tier, mode and agent of the assistant that asks: each one keeps its own. */
+  /** Tier, mode, agent and reasoning level of the assistant that asks: each one keeps its own. */
   private base(scope: AiScope): Record<string, any> {
     const selection = this.aiConfig.selection(scope);
     const tier: AiTier = selection.tier();
     const mode: AiMode = selection.mode();
-    const { agentSecret, agentAiId } = selection.agentCredentials();
+    const { agentSecret, agentAiId, reasoningEffort } = selection.agentCredentials();
     const body: Record<string, any> = { aiTier: tier, mode };
     if (tier === 'LocalAgent') {
       body['agentSecret'] = agentSecret;
       body['agentAiId'] = agentAiId;
+      body['reasoningEffort'] = reasoningEffort;
       body['simplifiedPrompt'] = true;
     }
     return body;

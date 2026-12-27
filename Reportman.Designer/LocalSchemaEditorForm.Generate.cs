@@ -34,7 +34,8 @@ namespace Reportman.Designer
             {
                 RpAuthManager auth = RpAuthManager.Instance;
                 selection.RestoreProviderSelection(auth.SchemaAITier, auth.SchemaAgentAiId);
-                selection.SelectedMode = auth.SchemaAIMode;
+                selection.CloudMode = auth.SchemaAIMode;
+                selection.ChosenEfforts = auth.SchemaAIEfforts;
             }
             finally
             {
@@ -66,7 +67,7 @@ namespace Reportman.Designer
         {
             if (_restoringAi)
                 return;
-            RpAuthManager.Instance.SaveSchemaAI(selection.SelectedTier, selection.SelectedMode, selection.AgentAiId);
+            RpAuthManager.Instance.SaveSchemaAI(selection.SelectedTier, selection.CloudMode, selection.AgentAiId, selection.ChosenEfforts);
         }
 
         /// <summary>

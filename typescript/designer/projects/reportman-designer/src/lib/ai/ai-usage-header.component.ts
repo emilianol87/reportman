@@ -3,7 +3,7 @@ import { CommonModule } from '@angular/common';
 import { MatSelectModule } from '@angular/material/select';
 import { MatTooltipModule } from '@angular/material/tooltip';
 import { TranslationService } from '../services/translator.service';
-import { DESIGNER_AI, DesignerAi, DesignerAiScope } from '../shell/designer-ai';
+import { DESIGNER_AI, DesignerAi, DesignerAiOption, DesignerAiScope } from '../shell/designer-ai';
 import { AiInferenceTracker } from './ai-inference-tracker';
 
 /**
@@ -35,8 +35,8 @@ import { AiInferenceTracker } from './ai-inference-tracker';
             <span class="material-icons rp-ai-chip-ico" aria-hidden="true">speed</span>
             @if (!compact) { <span class="rpd-select-chip-caption">{{ t.t('Ai_Mode') }}</span> }
             <mat-select class="rpd-select" panelClass="rpd-select-panel" [panelWidth]="null" hideSingleSelectionIndicator
-              [value]="ai.selection(scope).mode()" (valueChange)="ai.selection(scope).setMode($event)" [aria-label]="t.t('Ai_Mode')">
-              @for (op of ai.modes(); track op.value) { <mat-option [value]="op.value">{{ op.label }}</mat-option> }
+              [value]="reasoning()" (valueChange)="setReasoning($event)" [aria-label]="t.t('Ai_Mode')">
+              @for (op of reasoningOptions(); track op.value) { <mat-option [value]="op.value">{{ op.label }}</mat-option> }
             </mat-select>
           </div>
           <span class="rpd-spacer"></span>
@@ -133,6 +133,22 @@ export class AiUsageHeaderComponent {
   providerLabel(): string {
     const value = this.ai?.selection(this.scope).provider();
     return this.ai?.providers().find((p) => p.value === value)?.label ?? value ?? '';
+  }
+
+  /** The cloud's modes, or the reasoning levels of the local agent's model. */
+  reasoningOptions(): DesignerAiOption[] {
+    return this.ai?.selection(this.scope).reasoningOptions?.() ?? this.ai?.modes() ?? [];
+  }
+
+  reasoning(): string {
+    const selection = this.ai?.selection(this.scope);
+    return selection?.reasoning?.() ?? selection?.mode() ?? '';
+  }
+
+  setReasoning(value: string): void {
+    const selection = this.ai?.selection(this.scope);
+    if (selection?.setReasoning) selection.setReasoning(value);
+    else selection?.setMode(value);
   }
 
   dash(): string {

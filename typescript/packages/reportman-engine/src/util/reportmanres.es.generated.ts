@@ -2079,4 +2079,12 @@ export const REPORTMANRES_ES: readonly string[] = [
   "Contraseña de la conexión %s:",
   "Este usuario de Windows no puede leer la contraseña guardada de esta conexión. Se guardará cifrada para usted en el fichero de conexiones y no se volverá a pedir.",
   "La conexión %s necesita su contraseña.",
+  "Sin razonar",
+  "Mínimo",
+  "Bajo",
+  "Medio",
+  "Alto",
+  "Muy alto",
+  "Máximo",
+  "Con razonamiento",
 ];

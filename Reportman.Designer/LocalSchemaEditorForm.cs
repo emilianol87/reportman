@@ -43,7 +43,8 @@ namespace Reportman.Designer
                 Tier = tier,
                 Mode = selection.SelectedMode,
                 AgentSecret = localAgent ? selection.AgentSecret : "",
-                AgentAiId = localAgent ? selection.AgentAiId : 0
+                AgentAiId = localAgent ? selection.AgentAiId : 0,
+                ReasoningEffort = selection.ReasoningEffort
             };
         }
 
@@ -58,6 +59,9 @@ namespace Reportman.Designer
 
         /// <summary>Gets or sets the AI of that Agent (LocalAgent only).</summary>
         public long AgentAiId { get; set; }
+
+        /// <summary>Gets or sets the reasoning level of the model of that Agent (LocalAgent only).</summary>
+        public string ReasoningEffort { get; set; } = "";
 
         /// <summary>True when the AI runs on the user's Agent: the plan limits do not apply.</summary>
         public bool IsLocalAgent
