@@ -154,6 +154,17 @@ namespace Reportman.Drawing
             ObjEmbeddedBitmap, ObjVariable, ObjFontVariations, ObjCharSet, ObjFontFormat, ObjColor;
 
         private static readonly object InitLock = new object();
+
+        /// <summary>
+        /// What fontconfig answered to each question (family, style and text). The font of every text is
+        /// asked for several times while it is measured, always with the same few questions, and an answer
+        /// costs a pass over all the installed fonts: a 12 page report asked 7,000 times, 28 of them
+        /// different, and that was nine tenths of its time, inside the lock of the fonts.
+        /// </summary>
+        private static readonly Dictionary<string, KeyValuePair<string, int>> answers =
+            new Dictionary<string, KeyValuePair<string, int>>(StringComparer.Ordinal);
+        // The questions with a text are as many as texts need a fallback font: it starts again when full.
+        private const int MaxAnswers = 2000;
         private static bool initialized;
         private static IntPtr library;
 
@@ -211,6 +222,32 @@ namespace Reportman.Drawing
             faceIndex = 0;
             if (!Available)
                 return false;
+            string question = (bold ? "B" : "-") + (italic ? "I" : "-") + (family ?? "") + "\n" + (content ?? "");
+            KeyValuePair<string, int> answer;
+            lock (answers)
+            {
+                if (!answers.TryGetValue(question, out answer))
+                {
+                    // Only an answer is remembered, not a failure
+                    if (!Ask(family, bold, italic, content, out fileName, out faceIndex))
+                        return false;
+                    if (answers.Count >= MaxAnswers)
+                        answers.Clear();
+                    answers[question] = new KeyValuePair<string, int>(fileName, faceIndex);
+                    return true;
+                }
+            }
+            fileName = answer.Key;
+            faceIndex = answer.Value;
+            return true;
+        }
+
+        /// <summary>Asks fontconfig, without looking at what it answered before. See <see cref="Match"/>.</summary>
+        private static bool Ask(string family, bool bold, bool italic, string content,
+            out string fileName, out int faceIndex)
+        {
+            fileName = "";
+            faceIndex = 0;
             IntPtr pattern = CreatePattern(family, bold, italic, content);
             if (pattern == IntPtr.Zero)
                 return false;
@@ -361,6 +398,9 @@ namespace Reportman.Drawing
                     Marshal.FreeHGlobal(native);
                 }
                 applicationDirectories.Add(directory);
+                // The new fonts can answer better
+                lock (answers)
+                    answers.Clear();
                 return true;
             }
         }
