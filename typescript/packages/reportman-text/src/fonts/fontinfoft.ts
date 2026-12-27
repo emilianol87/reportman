@@ -214,9 +214,14 @@ export class FontLibrary {
   private readonly files: FontFile[];
   private readonly byPath = new Map<string, FontFile>();
   private scanned = false;
-  /** The faces by key (FAMILY____B?I?), and the aliases resolved. */
+  /** The faces by key (FAMILY____B?I?). */
   readonly fontlist = new Map<string, LogFontFt>();
   private sortedKeys: string[] = [];
+  /**
+   * The faces that stand in for the ones that are missing, by family and style. Apart from the list of
+   * faces: there, the substitute of a bold title was "the similar font" of the regular texts after it.
+   */
+  readonly substitutes = new Map<string, LogFontFt | null>();
   /** The fallback found for a set of code points and a style. */
   readonly reservaporcobertura = new Map<string, LogFontFt | null>();
   readonly logfontsbyfile = new Map<string, LogFontFt>();
@@ -250,6 +255,7 @@ export class FontLibrary {
       scanned: true,
       fontlist: new Map(base.fontlist),
       sortedKeys: base.fontlist.map((e) => e[0]),
+      substitutes: new Map(),
       reservaporcobertura: new Map(),
       logfontsbyfile: new Map(base.byFile),
       defaultfont: base.defaults[0],
@@ -271,21 +277,6 @@ export class FontLibrary {
   keys(): readonly string[] {
     this.ensureScanned();
     return this.sortedKeys;
-  }
-
-  /** Adds an entry to the list of faces (an alias resolved); fails when the key is there. */
-  addFont(key: string, font: LogFontFt | null): void {
-    if (this.fontlist.has(key)) throw new Error('An item with the same key has already been added. Key: ' + key);
-    this.fontlist.set(key, font as LogFontFt);
-    // Sorted insertion
-    let lo = 0;
-    let hi = this.sortedKeys.length;
-    while (lo < hi) {
-      const mid = (lo + hi) >> 1;
-      if (compareCulture(this.sortedKeys[mid] as string, key) < 0) lo = mid + 1;
-      else hi = mid;
-    }
-    this.sortedKeys.splice(lo, 0, key);
   }
 
   /** Describes a face of a file (FillLogFont); throws when it cannot be opened. */
@@ -658,6 +649,11 @@ export class FontInfoFt implements FontInfoProvider {
       this.currentfont = exact ?? null;
       return;
     }
+    const substitute = lib.substitutes.get(fontname);
+    if (substitute !== undefined) {
+      this.currentfont = substitute;
+      return;
+    }
     // Search similar font
     let familyonly = '';
     for (const fname of lib.keys()) {
@@ -676,14 +672,14 @@ export class FontInfoFt implements FontInfoProvider {
     const byAlias = this.searchByAlias(familyname, suffix);
     if (byAlias !== null) {
       this.currentfont = byAlias;
-      lib.addFont(fontname, this.currentfont);
+      lib.substitutes.set(fontname, this.currentfont);
       return;
     }
     if (isbold && isitalic) this.currentfont = lib.defaultfontbit;
     else if (isbold && !isitalic) this.currentfont = lib.defaultfontb;
     else if (!isbold && isitalic) this.currentfont = lib.defaultfontit;
     else this.currentfont = lib.defaultfont;
-    lib.addFont(fontname, this.currentfont);
+    lib.substitutes.set(fontname, this.currentfont);
   }
 
   /** The distinct code points of a text a face has no glyph for (CodigosSinGlifo). */
