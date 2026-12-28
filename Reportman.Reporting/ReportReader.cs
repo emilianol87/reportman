@@ -68,6 +68,48 @@ namespace Reportman.Reporting
             throw new UnNamedException("Invalid format");
         }
         /// <summary>
+        /// The next ':' of a SQL that begins a parameter, looking from <paramref name="index"/> (a position out of
+        /// any literal), or -1. As the Delphi drivers read a SQL, a ':' is text inside a literal ('12:30'), a quoted
+        /// name or a comment; and it is no parameter in a cast (::) or without a name after it.
+        /// </summary>
+        private static int NextSqlParameter(string sql, int index)
+        {
+            while (index < sql.Length)
+            {
+                char c = sql[index];
+                if (c == '\'' || c == '"' || c == '`')
+                {
+                    // A doubled quote closes and opens again; one that is never closed is read as any other character
+                    int close = sql.IndexOf(c, index + 1);
+                    if (close >= 0)
+                        index = close;
+                }
+                else if (c == '-' && index + 1 < sql.Length && sql[index + 1] == '-')
+                {
+                    index = sql.IndexOf('\n', index);
+                    if (index < 0)
+                        return -1;
+                }
+                else if (c == '/' && index + 1 < sql.Length && sql[index + 1] == '*')
+                {
+                    index = sql.IndexOf("*/", index + 2, StringComparison.Ordinal);
+                    if (index < 0)
+                        return -1;
+                    index++;
+                }
+                else if (c == ':' && index + 1 < sql.Length)
+                {
+                    char next = sql[index + 1];
+                    if (next == ':')
+                        index++;
+                    else if (StringUtil.IsAlpha(next) && " ).(;=".IndexOf(next) < 0)
+                        return index;
+                }
+                index++;
+            }
+            return -1;
+        }
+        /// <summary>
         /// Converts not dot net report to a dot net report
         /// </summary>
         /// <param name="rp"></param>
@@ -155,7 +197,7 @@ namespace Reportman.Reporting
                         substitutions.Add(sparam.Search);
                 }
                 string sql = dinfo.SQL;
-                int index = sql.IndexOf(':');
+                int index = NextSqlParameter(sql, 0);
                 while (index >= 0)
                 {
                     // Obtain parameter name
@@ -173,7 +215,7 @@ namespace Reportman.Reporting
                     string aparam = paramname.ToString().ToUpper();
                     if (substitutions.Contains(":" + aparam))
                     {
-                        index = sql.IndexOf(':', index + 1);
+                        index = NextSqlParameter(sql, index + 1 + aparam.Length);
                         continue;
                     }
                     index2 = rp.Params.IndexOf(aparam);
@@ -195,7 +237,7 @@ namespace Reportman.Reporting
                         nparam.Datasets.Add(dinfo.Alias);
                     // Replace ':' with '@'
                     sql = sql.Substring(0, index) + '@' + aparam + sql.Substring(index + 1 + aparam.Length, sql.Length - index - 1 - aparam.Length);
-                    index = sql.IndexOf(':');
+                    index = NextSqlParameter(sql, index + 1 + aparam.Length);
                 }
                 dinfo.SQL = sql;
                 dinfo.SQLExplanation = explanation;

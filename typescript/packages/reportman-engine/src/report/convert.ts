@@ -24,6 +24,35 @@ function isParamChar(c: string): boolean {
   return (c >= '0' && c <= '9') || (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || c === '_';
 }
 
+/**
+ * ReportReader.NextSqlParameter: the next ':' of a SQL that begins a parameter, looking from `index` (a position out
+ * of any literal), or -1. As the Delphi drivers read a SQL, a ':' is text inside a literal ('12:30'), a quoted name or
+ * a comment; and it is no parameter in a cast (::) or without a name after it.
+ */
+function nextSqlParameter(sql: string, index: number): number {
+  while (index < sql.length) {
+    const c = sql.charAt(index);
+    if (c === "'" || c === '"' || c === '`') {
+      // A doubled quote closes and opens again; one that is never closed is read as any other character
+      const close = sql.indexOf(c, index + 1);
+      if (close >= 0) index = close;
+    } else if (c === '-' && sql.charAt(index + 1) === '-') {
+      index = sql.indexOf('\n', index);
+      if (index < 0) return -1;
+    } else if (c === '/' && sql.charAt(index + 1) === '*') {
+      index = sql.indexOf('*/', index + 2);
+      if (index < 0) return -1;
+      index++;
+    } else if (c === ':' && index + 1 < sql.length) {
+      const next = sql.charAt(index + 1);
+      if (next === ':') index++;
+      else if (isParamChar(next)) return index;
+    }
+    index++;
+  }
+  return -1;
+}
+
 /** The report parameter of an alias, created (empty string value) when the report has none. */
 function ensureParam(rp: ReportRuntime, alias: string): ReportParam {
   const index = rp.paramIndexOf(alias);
@@ -109,7 +138,7 @@ function readerConvertToDotNet(rp: ReportRuntime, driver: DriverType, providerFa
     // them in the SQL before it runs (as Delphi, ignoring the case), they are not SQL parameters
     const substitutions = substitutionSearches(rp, dinfo.alias);
     let sql = dinfo.sql;
-    let index = sql.indexOf(':');
+    let index = nextSqlParameter(sql, 0);
     while (index >= 0) {
       // Obtain parameter name
       let paramname = '';
@@ -122,14 +151,14 @@ function readerConvertToDotNet(rp: ReportRuntime, driver: DriverType, providerFa
       }
       const aparam = toUpperNet(paramname);
       if (substitutions.has(':' + aparam)) {
-        index = sql.indexOf(':', index + 1);
+        index = nextSqlParameter(sql, index + 1 + aparam.length);
         continue;
       }
       const nparam = ensureParam(rp, aparam);
       if (nparam.datasets.indexOf(dinfo.alias) < 0) nparam.datasets.push(dinfo.alias);
       // Replace ':' with '@'
       sql = sql.substring(0, index) + '@' + aparam + sql.substring(index + 1 + aparam.length);
-      index = sql.indexOf(':');
+      index = nextSqlParameter(sql, index + 1 + aparam.length);
     }
     dinfo.sql = sql;
   }
