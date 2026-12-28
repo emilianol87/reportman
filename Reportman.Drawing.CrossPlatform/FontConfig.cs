@@ -119,6 +119,8 @@ namespace Reportman.Drawing
         private delegate IntPtr FcFontListDelegate(IntPtr config, IntPtr pattern, IntPtr objectSet);
         [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
         private delegate void FcFontSetDestroyDelegate(IntPtr fontSet);
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+        private delegate IntPtr FcFontSortDelegate(IntPtr config, IntPtr pattern, int trim, IntPtr charsets, out int result);
 
         private static FcInitDelegate FcInit;
         private static FcConfigGetCurrentDelegate FcConfigGetCurrent;
@@ -143,6 +145,7 @@ namespace Reportman.Drawing
         private static FcObjectSetDestroyDelegate FcObjectSetDestroy;
         private static FcFontListDelegate FcFontList;
         private static FcFontSetDestroyDelegate FcFontSetDestroy;
+        private static FcFontSortDelegate FcFontSort;
 
         // FcSetName of the fonts the application added (FcSetSystem, 0, is the configuration's own).
         private const int FcSetApplication = 1;
@@ -252,6 +255,7 @@ namespace Reportman.Drawing
             if (pattern == IntPtr.Zero)
                 return false;
             IntPtr match = IntPtr.Zero;
+            IntPtr sorted = IntPtr.Zero;
             try
             {
                 IntPtr config = FcConfigGetCurrent();
@@ -265,17 +269,27 @@ namespace Reportman.Drawing
                 match = FcFontMatch(config, pattern, out result);
                 if (match == IntPtr.Zero)
                     return false;
+                IntPtr font = match;
+                // A Type 1 font does not go into a PDF: its text is written with the numbers of the glyphs,
+                // and only TrueType and OpenType fonts are embedded with them. The next one that answers better
+                if (IsType1(match) && FcFontSort != null && FcFontSetDestroy != null)
+                {
+                    sorted = FcFontSort(config, pattern, FcFalse, IntPtr.Zero, out result);
+                    IntPtr embeddable = FirstEmbeddable(sorted);
+                    if (embeddable != IntPtr.Zero)
+                        font = embeddable;
+                }
                 IntPtr filePtr;
-                if (FcPatternGetString(match, ObjFile, 0, out filePtr) != FcResultMatch)
+                if (FcPatternGetString(font, ObjFile, 0, out filePtr) != FcResultMatch)
                     return false;
                 if (filePtr == IntPtr.Zero)
                     return false;
-                // The string belongs to the match pattern, so it is copied before that is destroyed.
+                // The string belongs to the pattern of the font, so it is copied before that is destroyed.
                 fileName = Utf8ToString(filePtr);
                 if (FcPatternGetInteger != null)
                 {
                     int index;
-                    if (FcPatternGetInteger(match, ObjIndex, 0, out index) == FcResultMatch)
+                    if (FcPatternGetInteger(font, ObjIndex, 0, out index) == FcResultMatch)
                         faceIndex = index;
                 }
                 return fileName.Length > 0;
@@ -288,10 +302,39 @@ namespace Reportman.Drawing
             }
             finally
             {
+                if (sorted != IntPtr.Zero)
+                    FcFontSetDestroy(sorted);
                 if (match != IntPtr.Zero)
                     FcPatternDestroy(match);
                 FcPatternDestroy(pattern);
             }
+        }
+
+        private static string FontFormat(IntPtr font)
+        {
+            IntPtr value;
+            if (FcPatternGetString(font, ObjFontFormat, 0, out value) != FcResultMatch || value == IntPtr.Zero)
+                return "";
+            return Utf8ToString(value);
+        }
+
+        /// <summary>A Type 1 font (.pfb, .t1), as it is or CID-keyed.</summary>
+        private static bool IsType1(IntPtr font)
+        {
+            string format = FontFormat(font);
+            return format == "Type 1" || format == "CID Type 1";
+        }
+
+        /// <summary>The first font of a sorted set that a PDF can embed (TrueType or OpenType), or zero.</summary>
+        private static IntPtr FirstEmbeddable(IntPtr fontSet)
+        {
+            foreach (IntPtr font in Fonts(fontSet))
+            {
+                string format = FontFormat(font);
+                if (format == "TrueType" || format == "CFF")
+                    return font;
+            }
+            return IntPtr.Zero;
         }
 
         private static IntPtr CreatePattern(string family, bool bold, bool italic, string content)
@@ -457,20 +500,28 @@ namespace Reportman.Drawing
 
         // FcFontSet is { int nfont; int sfont; FcPattern **fonts; }: two ints, then the pointer,
         // which lands at offset 8 both on 32 and on 64 bits.
-        private static void AddFamilies(IntPtr fontSet, SortedSet<string> families)
+        private static IEnumerable<IntPtr> Fonts(IntPtr fontSet)
         {
             if (fontSet == IntPtr.Zero)
-                return;
+                yield break;
             int count = Marshal.ReadInt32(fontSet);
             IntPtr fonts = Marshal.ReadIntPtr(fontSet, 8);
             if (fonts == IntPtr.Zero)
-                return;
+                yield break;
             for (int i = 0; i < count; i++)
             {
                 IntPtr font = Marshal.ReadIntPtr(fonts, i * IntPtr.Size);
+                if (font != IntPtr.Zero)
+                    yield return font;
+            }
+        }
+
+        private static void AddFamilies(IntPtr fontSet, SortedSet<string> families)
+        {
+            foreach (IntPtr font in Fonts(fontSet))
+            {
                 IntPtr value;
-                if (font != IntPtr.Zero && FcPatternGetString(font, ObjFamily, 0, out value) == FcResultMatch
-                    && value != IntPtr.Zero)
+                if (FcPatternGetString(font, ObjFamily, 0, out value) == FcResultMatch && value != IntPtr.Zero)
                     families.Add(Utf8ToString(value));
             }
         }
@@ -531,6 +582,7 @@ namespace Reportman.Drawing
             FcObjectSetDestroy = Bind<FcObjectSetDestroyDelegate>("FcObjectSetDestroy");
             FcFontList = Bind<FcFontListDelegate>("FcFontList");
             FcFontSetDestroy = Bind<FcFontSetDestroyDelegate>("FcFontSetDestroy");
+            FcFontSort = Bind<FcFontSortDelegate>("FcFontSort");
 
             // Everything the matching path calls unconditionally has to be there; the rest
             // degrades gracefully.
