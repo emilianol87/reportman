@@ -897,6 +897,7 @@ public sealed class SqlSchemaService
                 // "WI-V5.0.1.1469 Firebird 5.0" → the major version after the V.
                 var v = version.IndexOf("-V", StringComparison.OrdinalIgnoreCase);
                 var major = v >= 0 && v + 2 < version.Length ? version[v + 2] : '5';
+                if (major != '1' && Reportman.Reporting.DatabaseCatalogReader.IsSqlDialect1(connection.ConnectionString)) return "Firebird2Dialect1";
                 return major switch { '2' or '3' => "Firebird2", '4' => "Firebird4", '1' => "Firebird1", _ => "Firebird5" };
             case "PostgreSQL": return "PostgreSQL";
             case "MySQLConnector": return "MySQL";

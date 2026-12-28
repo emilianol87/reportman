@@ -1568,6 +1568,8 @@
   "Ai_SqlChatInitial": "Décrivez en langage naturel la requête dont vous avez besoin, ou demandez une modification du SQL de l'éditeur. Cliquez sur « Appliquer » pour placer le SQL proposé dans l'éditeur (Ctrl+Z l'annule).",
   "Ai_ExprChatInitial": "Décrivez l'expression dont vous avez besoin (champs, calculs, format) ou demandez de corriger l'expression actuelle. Cliquez sur « Appliquer » pour la placer dans l'éditeur.",
   "Ai_SqlApplied": "SQL appliqué dans l'éditeur.",
+  "Ai_FixSql": "Corriger avec l'IA",
+  "Ai_FixSqlPrompt": "Corrige la requête : la base de données a renvoyé cette erreur.",
   "Ai_ExpressionApplied": "Expression appliquée dans l'éditeur.",
   "Ai_ExpressionGenerated": "Expression générée.",
   "Ai_Fixing": "L'expression proposée n'est pas valide ; demande de correction…",

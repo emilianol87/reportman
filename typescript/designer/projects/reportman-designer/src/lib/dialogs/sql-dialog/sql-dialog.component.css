@@ -186,6 +186,8 @@ tbody tr:hover {
   font-family: inherit;
 }
 
+.sql-error-fix { flex: 0 0 auto; margin-left: auto; }
+
 .sql-audit-progress {
   margin: 6px 8px 0;
   border: 1px solid var(--rpd-border-soft);

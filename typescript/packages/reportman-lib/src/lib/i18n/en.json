@@ -1569,6 +1569,8 @@
   "Ai_SqlChatInitial": "Describe in plain words the query you need, or ask for a change to the SQL in the editor. Press “Apply” to put the suggested SQL in the editor (Ctrl+Z undoes it).",
   "Ai_ExprChatInitial": "Describe the expression you need (fields, calculations, formatting) or ask to fix the current one. Press “Apply” to put it in the editor.",
   "Ai_SqlApplied": "SQL applied to the editor.",
+  "Ai_FixSql": "Fix with the AI",
+  "Ai_FixSqlPrompt": "Fix the query: the database gave this error.",
   "Ai_ExpressionApplied": "Expression applied to the editor.",
   "Ai_ExpressionGenerated": "Expression generated.",
   "Ai_Fixing": "The suggested expression is not valid; asking for a fix…",

@@ -1,9 +1,10 @@
 import { Injectable, computed, inject, signal } from '@angular/core';
 import { HttpClient } from '@angular/common/http';
 import { firstValueFrom } from 'rxjs';
+import { ParamType } from '@reportman/lib';
 import { AiExpressionResult, AiNetLine, AiProgressHandler, AiSqlCodeSuggestions, AiSqlResult, AiTextResult } from '../ai/ai-types';
 import {
-  DesignerAi, DesignerAiExplainContext, DesignerAiExpressionContext, DesignerAiOption, DesignerAiRelationRef, DesignerAiSchemaInfo, DesignerAiSchemaOption, DesignerAiSchemaTable, DesignerAiScope, DesignerAiSelection, DesignerAiSqlChatContext, DesignerAiSqlCodeContext, DesignerAiSubschema,
+  DesignerAi, DesignerAiExplainContext, DesignerAiExpressionContext, DesignerAiOption, DesignerAiRelationRef, DesignerAiSchemaInfo, DesignerAiSchemaOption, DesignerAiSchemaTable, DesignerAiScope, DesignerAiSelection, DesignerAiSqlChatContext, DesignerAiSqlCodeContext, DesignerAiSqlFixContext, DesignerAiSqlParameter, DesignerAiSubschema,
 } from '../shell/designer-ai';
 import { TranslationService } from '../services/translator.service';
 import { AiAccountService } from './ai-account.service';
@@ -154,7 +155,7 @@ export class DesignerAiBridgeService implements DesignerAi {
   async suggestSqlCode(context: DesignerAiSqlCodeContext, onProgress: AiProgressHandler, signal: AbortSignal): Promise<AiSqlCodeSuggestions> {
     const config = await this.sqlConfig(context);
     if (!config) return { inline: [], list: [], errorMessage: await this.needsSchema(context.databaseAlias) };
-    const r = await this.call(() => this.api.suggestSqlCodeStream(config, context.sql, context.cursorPosition, onProgress, signal, parametersOf(context.parameters)));
+    const r = await this.call(() => this.api.suggestSqlCodeStream(config, context.sql, context.cursorPosition, onProgress, signal, parametersOf(context.parameters), context.runtime));
     const ac = r.result?.autoComplete;
     return { inline: ac?.inlineCompletions ?? [], list: ac?.listCompletions ?? [], errorMessage: r.errorMessage || r.result?.errorMessage || undefined, userProfile: r.userProfile, steps: r.result?.steps };
   }
@@ -162,8 +163,22 @@ export class DesignerAiBridgeService implements DesignerAi {
   async translateToSql(context: DesignerAiSqlChatContext, onProgress: AiProgressHandler, signal: AbortSignal): Promise<AiSqlResult> {
     const config = await this.sqlConfig(context);
     if (!config) return { errorMessage: await this.needsSchema(context.databaseAlias) };
-    const r = await this.call(() => this.api.translateToSqlStream(config, context.prompt, context.sqlToRefine, onProgress, signal, parametersOf(context.parameters)));
-    return { sql: r.result?.sql, explanation: r.result?.explanation, errorMessage: r.errorMessage || r.result?.errorMessage || undefined, userProfile: r.userProfile, steps: r.result?.steps };
+    const r = await this.call(() => this.api.translateToSqlStream(config, context.prompt, context.sqlToRefine, onProgress, signal, parametersOf(context.parameters), context.runtime));
+    return this.sqlResult(r);
+  }
+
+  async fixSql(context: DesignerAiSqlFixContext, onProgress: AiProgressHandler, signal: AbortSignal): Promise<AiSqlResult> {
+    const config = await this.sqlConfig(context);
+    if (!config) return { errorMessage: await this.needsSchema(context.databaseAlias) };
+    const r = await this.call(() => this.api.fixSqlStream(config, context.prompt, context.sqlToRefine, context.errorMessage, onProgress, signal, parametersOf(context.parameters), context.runtime));
+    return this.sqlResult(r);
+  }
+
+  private sqlResult(r: QueryApiResult): AiSqlResult {
+    return {
+      sql: r.result?.sql, explanation: r.result?.explanation, parameters: r.result?.parameters,
+      errorMessage: r.errorMessage || r.result?.errorMessage || undefined, userProfile: r.userProfile, steps: r.result?.steps,
+    };
   }
 
   async explainSql(context: DesignerAiExplainContext, onProgress: AiProgressHandler, signal: AbortSignal): Promise<AiTextResult> {
@@ -364,9 +379,15 @@ export class DesignerAiBridgeService implements DesignerAi {
   }
 }
 
-function parametersOf(parameters?: { name: string }[]): { name: string }[] | undefined {
-  return parameters?.length ? parameters.map((p) => ({ name: p.name })) : undefined;
+function parametersOf(parameters?: DesignerAiSqlParameter[]): { name: string; dbType?: number }[] | undefined {
+  return parameters?.length ? parameters.map((p) => ({ name: p.name, dbType: DB_TYPES[Number(p.dataType)] })) : undefined;
 }
+
+/** The System.Data.DbType of a parameter of the report by its ParamType; the ones with no fixed type have none. */
+const DB_TYPES: Record<number, number | undefined> = {
+  [ParamType.String]: 16, [ParamType.Integer]: 11, [ParamType.Double]: 8, [ParamType.Date]: 5, [ParamType.Time]: 17,
+  [ParamType.DateTime]: 6, [ParamType.Currency]: 7, [ParamType.Bool]: 3,
+};
 
 function readFlag(key: string): boolean | null {
   try {

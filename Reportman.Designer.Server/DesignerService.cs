@@ -294,6 +294,12 @@ public sealed class DesignerService
         }
     }
 
+    /// <summary>
+    /// The columns and first rows of a dataset with the SQL of the editor (empty: its own). The text goes into the
+    /// dataset before the connections are bound, which is what turns the <c>:name</c> of a report of Delphi into the
+    /// <c>@NAME</c> the providers take and links a parameter just written: the report is the request's, so the
+    /// document in the browser keeps its SQL as it is.
+    /// </summary>
     public List<DataSetInformation> ReadDataset(Report report, string sql, string datasetName, int maxRows = 500)
     {
         var result = new List<DataSetInformation>();
@@ -302,8 +308,8 @@ public sealed class DesignerService
             foreach (DataInfo dinfo in report.DataInfo)
             {
                 if (!string.Equals(dinfo.Alias, datasetName, StringComparison.OrdinalIgnoreCase)) continue;
+                if (!string.IsNullOrEmpty(sql)) dinfo.SQL = sql;
                 BindWithDefaults(report);
-                dinfo.SQLOverride = sql;
                 dinfo.Connect();
                 var info = new DataSetInformation { Name = dinfo.Alias };
                 foreach (var (name, type) in ReportConnections.Columns(dinfo))

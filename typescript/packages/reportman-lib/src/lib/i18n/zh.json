@@ -442,6 +442,8 @@
   "Ai_SqlChatInitial": "用自然语言描述您需要的查询，或要求修改编辑器中的 SQL。点击“应用”可将建议的 SQL 放入编辑器（Ctrl+Z 可撤销）。",
   "Ai_ExprChatInitial": "描述您需要的表达式（字段、计算、格式），或要求修正当前表达式。点击“应用”可将其放入编辑器。",
   "Ai_SqlApplied": "SQL 已应用到编辑器。",
+  "Ai_FixSql": "用 AI 修复",
+  "Ai_FixSqlPrompt": "请修复此查询：数据库返回了这个错误。",
   "Ai_ExpressionApplied": "表达式已应用到编辑器。",
   "Ai_ExpressionGenerated": "表达式已生成。",
   "Ai_Fixing": "建议的表达式无效；正在请求修正…",

@@ -48,6 +48,18 @@ export interface AiResultBase {
 export interface AiSqlResult extends AiResultBase {
   sql?: string;
   explanation?: string;
+  /** Every parameter the SQL names, the report's and the new ones. Absent: the host's AI does not tell them. */
+  parameters?: AiSqlParameter[];
+}
+
+/** A parameter of a SQL the AI wrote. */
+export interface AiSqlParameter {
+  /** Its name, without the prefix of the placeholder. */
+  name: string;
+  /** The value to start with: a string, a number, a boolean, or a date as ISO text. */
+  value?: unknown;
+  /** A System.Data.DbType, when the AI knows it. */
+  dbType?: number | null;
 }
 
 export interface AiTextResult extends AiResultBase {

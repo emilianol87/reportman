@@ -1568,6 +1568,8 @@
   "Ai_SqlChatInitial": "Descriviu en llenguatge natural la consulta que necessiteu, o demaneu un canvi sobre l'SQL de l'editor. Premeu «Aplicar» per portar l'SQL proposat a l'editor (Ctrl+Z ho desfà).",
   "Ai_ExprChatInitial": "Descriviu l'expressió que necessiteu (camps, càlculs, format) o demaneu que corregeixi l'actual. Premeu «Aplicar» per portar-la a l'editor.",
   "Ai_SqlApplied": "SQL aplicat a l'editor.",
+  "Ai_FixSql": "Corregir amb la IA",
+  "Ai_FixSqlPrompt": "Corregeix la consulta: la base de dades ha donat aquest error.",
   "Ai_ExpressionApplied": "Expressió aplicada a l'editor.",
   "Ai_ExpressionGenerated": "Expressió generada.",
   "Ai_Fixing": "L'expressió proposada no és vàlida; demano una correcció…",

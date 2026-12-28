@@ -101,6 +101,7 @@ export interface QueryApiResult {
     expression?: string;
     explanation?: string;
     errorMessage?: string;
+    parameters?: { name: string; value?: unknown; dbType?: number | null }[];
     totalInputTokens?: number;
     totalOutputTokens?: number;
     creditsConsumed?: number;
@@ -234,15 +235,32 @@ export class CopilotApiService {
 
   // ---- SQL and expressions ----
 
-  translateToSqlStream(config: DatabaseConfig, prompt: string, sqlToRefine: string, onProgress: ProgressHandler, signal: AbortSignal, parameters?: { name: string }[]): Promise<QueryApiResult> {
+  /** `runtime`: how the SQL writes its parameters (RuntimeDb: `Delphi` with `:name`, `ADO_Net` with `@name`). */
+  translateToSqlStream(config: DatabaseConfig, prompt: string, sqlToRefine: string, onProgress: ProgressHandler, signal: AbortSignal, parameters?: { name: string }[], runtime: 'ADO_Net' | 'Delphi' = 'ADO_Net'): Promise<QueryApiResult> {
     return this.stream<QueryApiResult>('NlToSql/TranslateToSQLStream', {
       ...this.base('sql'),
       config,
-      runtime: 'ADO_Net',
+      runtime,
       userQuery: [prompt],
       sqlToRefine,
       parameters,
       complex: false,
+      transcribeLanguage: this.transcribeLanguage(),
+    }, onProgress, signal);
+  }
+
+  /** The SQL the database refused, repaired with its error (`retries: 0`: that very SQL, not a new one from the prompt). */
+  fixSqlStream(config: DatabaseConfig, prompt: string, currentSql: string, error: string, onProgress: ProgressHandler, signal: AbortSignal, parameters?: { name: string }[], runtime: 'ADO_Net' | 'Delphi' = 'ADO_Net'): Promise<QueryApiResult> {
+    return this.stream<QueryApiResult>('NlToSql/FixSQLStream', {
+      ...this.base('sql'),
+      config,
+      runtime,
+      userQuery: [prompt],
+      currentSql,
+      errorMessage: error,
+      parameters,
+      retries: 0,
+      language: this.aiAccount.languageCode(),
       transcribeLanguage: this.transcribeLanguage(),
     }, onProgress, signal);
   }
@@ -307,11 +325,11 @@ export class CopilotApiService {
     }, onProgress, signal);
   }
 
-  suggestSqlCodeStream(config: DatabaseConfig, sql: string, cursorPosition: number, onProgress: ProgressHandler, signal: AbortSignal, parameters?: { name: string }[]): Promise<QueryApiResult> {
+  suggestSqlCodeStream(config: DatabaseConfig, sql: string, cursorPosition: number, onProgress: ProgressHandler, signal: AbortSignal, parameters?: { name: string }[], runtime: 'ADO_Net' | 'Delphi' = 'ADO_Net'): Promise<QueryApiResult> {
     return this.stream<QueryApiResult>('NlToSql/SuggestSqlCodeStream', {
       ...this.base('sql'),
       config,
-      runtime: 'ADO_Net',
+      runtime,
       sql,
       cursorPosition,
       parameters,

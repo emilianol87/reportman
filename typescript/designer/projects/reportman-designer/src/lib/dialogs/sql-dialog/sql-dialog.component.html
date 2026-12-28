@@ -9,6 +9,7 @@
           [schemaName]="schemaName"
           [hubSchemaId]="hubSchemaId"
           [parameters]="parameters"
+          [runtime]="runtime"
           [schema]="schema"
           (execute)="open()"
           (contentChange)="onSqlChange($event)"
@@ -51,6 +52,11 @@
                 <div class="sql-error" role="alert">
                   <span class="material-icons" aria-hidden="true">error_outline</span>
                   <pre>{{ error }}</pre>
+                  @if (canFix) {
+                    <button type="button" class="rpd-tool rpd-tool-text sql-error-fix" (click)="fixWithAi()" [disabled]="chat?.tracker?.busy() ?? false">
+                      <span class="material-icons" aria-hidden="true">auto_fix_high</span> {{ t.t('Ai_FixSql') }}
+                    </button>
+                  }
                 </div>
               }
               @if (dataset) {

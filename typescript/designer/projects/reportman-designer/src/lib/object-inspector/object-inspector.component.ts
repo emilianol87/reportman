@@ -59,6 +59,7 @@ import { DesignerInterfaceReport } from "../models/designer-interface-report";
 import { ExpressionDialogComponent } from "../dialogs/expression-dialog/expression-dialog.component";
 import { ReportDatasetHelper } from "../models/report-dataset-helper";
 import { PeticionSqlDialog, SqlDialogComponent } from "../dialogs/sql-dialog/sql-dialog.component";
+import { SqlParameterChanges } from "../models/sql-parameters";
 import { NgxReportmanLibService } from "../services/ngx-reportman-lib.service";
 import { PresentacionService } from "../shell/presentacion.service";
 import { ClipboardService } from "../shell/app-services";
@@ -1771,8 +1772,9 @@ export class PropertyValue {
           changes.push({ name: "hubSchemaId", type: PropertyType.Integer, oldValue: dataInfo.hubSchemaId, newValue: schema.hubSchemaId });
         }
       }
-      // The SQL and the schema it was written with: one undo step.
-      const groupId = changes.length ? report?.undoCue?.getGroupId() : undefined;
+      const parameters = peticion.parameters;
+      // The SQL, the schema it was written with and the parameters it needs: one undo step.
+      const groupId = changes.length || parameters ? report?.undoCue?.getGroupId() : undefined;
       this.groupId = groupId;
       try {
         this.valueStringTmp = result;
@@ -1798,6 +1800,25 @@ export class PropertyValue {
         if (report.undoCue) report.undoCue.addOperation(op, report);
         else report.modified = true;
       }
+      if (report && dataInfo && parameters) this.applySqlParameters(report, dataInfo.alias, parameters, groupId ?? 0);
+    }
+  }
+  /** The parameters of the AI's SQL: the new ones in the report, and the dataset in (or out of) the ones it already had. */
+  private applySqlParameters(report: Report, datasetAlias: string, parameters: SqlParameterChanges, groupId: number): void {
+    for (const param of [...parameters.linked, ...parameters.unlinked]) {
+      const op = new ChangeObjectOperation(OperationType.Modify, groupId);
+      op.componentClass = param.className;
+      op.componentName = param.name;
+      const others = (param.datasets ?? []).filter((d) => d !== datasetAlias);
+      const datasets = parameters.linked.includes(param) ? [...others, datasetAlias] : others;
+      op.addProperty("datasets", PropertyType.StringArray, param.datasets, datasets);
+      param.datasets = datasets;
+      if (report.undoCue) report.undoCue.addOperation(op, report);
+      else report.modified = true;
+    }
+    for (const param of parameters.created) {
+      report.newName(param);
+      report.addParam(param, groupId);
     }
   }
   /**

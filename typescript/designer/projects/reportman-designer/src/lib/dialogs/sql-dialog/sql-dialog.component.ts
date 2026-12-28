@@ -20,13 +20,15 @@ import { Ventana } from "../../shell/ventana";
 import { SharedModule } from "../../shell/shared.module";
 import { Texto } from "../../shell/texto";
 import { SqlEditorComponent, SqlErrorMarker } from "../../components/sql-editor/sql-editor.component";
-import { DESIGNER_AI, DesignerAi, DesignerAiSchemaInfo, DesignerAiSqlParameter } from "../../shell/designer-ai";
+import { DESIGNER_AI, DesignerAi, DesignerAiSchemaInfo, DesignerAiSqlParameter, DesignerAiSqlRuntime } from "../../shell/designer-ai";
 import { AiChatComponent } from "../../ai/ai-chat.component";
 import { AiInferenceTracker } from "../../ai/ai-inference-tracker";
 import { handleCodeCopy, renderAiMarkdown } from "../../ai/ai-markdown";
+import { AiSqlParameter, AiSqlResult } from "../../ai/ai-types";
 import { openAiReport } from "../../ai/ai-report-dialog.component";
 import { TranslationService } from "../../services/translator.service";
 import { sameSql } from "../../models/designer-interface-datainfo";
+import { SqlParameterChanges, parameterChanges, parametersInSql, reportWith, sqlRuntimeOf, withDocumentPlaceholders } from "../../models/sql-parameters";
 
 const CHAT_OPEN_KEY = "rpd_sql_chat_open";
 
@@ -61,6 +63,16 @@ export class SqlDialogComponent extends Ventana<PeticionSqlDialog, string | unde
   protected dataInfo?: DataInfo;
   protected dataset?: DataSetInformation;
   protected parameters: DesignerAiSqlParameter[] = [];
+  /** How this connection's SQL writes its parameters: `:name` with a Delphi driver, `@name` with .NET. */
+  protected runtime: DesignerAiSqlRuntime = "ADO_Net";
+  /** The parameters the AI gave with the SQL it wrote here, by alias: the new ones are made when the SQL is accepted. */
+  private aiParameters = new Map<string, AiSqlParameter>();
+  /** A SQL of the AI was applied here: accepting it also takes out of the dataset the parameters it dropped. */
+  private aiApplied = false;
+  /** What the person last asked the AI for: what a repair of its SQL has to keep doing. */
+  private lastPrompt = "";
+  /** The error the chat is about to send to the AI, instead of a new request. */
+  private errorToFix = "";
   public currentComponentRef?: ComponentRef<SqlDialogComponent> = undefined;
   /** The host's AI, when it provides one. */
   protected ai: DesignerAi | null;
@@ -111,6 +123,7 @@ export class SqlDialogComponent extends Ventana<PeticionSqlDialog, string | unde
     this.databaseAlias = this.dataInfo?.databaseAlias ?? "";
     this.schemaName = this.dataInfo?.schemaName ?? "";
     this.hubSchemaId = this.dataInfo?.hubSchemaId || undefined;
+    this.runtime = sqlRuntimeOf(this.report, this.databaseAlias);
     this.parameters = (this.report?.params ?? []).map((p: any) => ({ name: p.alias ?? p.name ?? "", dataType: p.paramType != null ? String(p.paramType) : undefined })).filter((p) => p.name);
     this.auditedSql = this.expression;
     this.showAudit(this.dataInfo?.sqlExplanation ?? "", this.dataInfo?.sqlExplanationError ?? "");
@@ -133,18 +146,31 @@ export class SqlDialogComponent extends Ventana<PeticionSqlDialog, string | unde
   /** The chat's handler: natural language → SQL, refining what is in the editor. */
   protected chatHandler = async (prompt: string, chat: AiChatComponent): Promise<void> => {
     if (!this.ai) return;
+    const errorMessage = this.errorToFix;
+    this.errorToFix = "";
     const run = chat.run();
-    const result = await this.ai.translateToSql(
-      { prompt, sqlToRefine: this.currentSql(), databaseAlias: this.databaseAlias || undefined, ...this.schemaContext(), parameters: this.parameters },
-      run.onProgress,
-      run.signal
-    );
+    const context = { sqlToRefine: this.currentSql(), databaseAlias: this.databaseAlias || undefined, ...this.schemaContext(), parameters: this.parametersForAi(), runtime: this.runtime };
+    let result: AiSqlResult;
+    if (errorMessage && this.ai.fixSql) {
+      result = await this.ai.fixSql({ ...context, prompt: this.lastPrompt || prompt, errorMessage }, run.onProgress, run.signal);
+    } else {
+      this.lastPrompt = prompt;
+      result = await this.ai.translateToSql({ ...context, prompt }, run.onProgress, run.signal);
+    }
     chat.finish(result);
     if (result.errorMessage) {
       chat.addError(result.errorMessage);
       return;
     }
-    if (result.sql?.trim()) chat.setSuggestion(result.sql.trim(), result.explanation);
+    // The parameters as the document writes them, whatever prefix the AI used
+    const sql = withDocumentPlaceholders(result.sql?.trim() ?? "", this.runtime);
+    const given = new Map((result.parameters ?? []).map((p) => [p.name.replace(/^[@:?]+/, "").toUpperCase(), p]));
+    for (const name of parametersInSql(sql, this.runtime)) {
+      const key = name.toUpperCase();
+      // One the AI does not describe again (or a cloud that tells none) keeps what is known of it
+      this.aiParameters.set(key, given.get(key) ?? this.aiParameters.get(key) ?? { name });
+    }
+    if (sql) chat.setSuggestion(sql, result.explanation);
     else if (result.explanation?.trim()) chat.addAssistant(result.explanation.trim());
     else chat.addAssistant(chat.t.t("Ai_NoAnswer"), true, { local: true });
   };
@@ -156,6 +182,41 @@ export class SqlDialogComponent extends Ventana<PeticionSqlDialog, string | unde
 
   protected applySql(sql: string): void {
     this.editor?.applyText(sql);
+    this.aiApplied = true;
+  }
+
+  /** The report's parameters and the ones the AI made here and are not in the report yet: a second change keeps them. */
+  private parametersForAi(): DesignerAiSqlParameter[] {
+    const made = this.parameterChanges(this.currentSql()).created;
+    return [...this.parameters, ...made.map((p) => ({ name: p.alias, dataType: String(p.paramType) }))];
+  }
+
+  /** What the parameters of the AI in this SQL need in the report: new ones, and the dataset in the ones it has. */
+  private parameterChanges(sql: string): SqlParameterChanges {
+    if (!this.report || !this.dataInfo) return { created: [], linked: [], unlinked: [] };
+    return parameterChanges(this.report, this.dataInfo, sql, this.runtime, this.aiParameters, this.aiApplied ? this.expression : "");
+  }
+
+  /** The AI can repair the SQL the database refused. */
+  protected get canFix(): boolean {
+    return this.aiChat && !!this.ai?.fixSql && this.ai.available();
+  }
+
+  /** Sends the error of the database to the assistant, with the SQL and its parameters, for it to repair the SQL. */
+  protected fixWithAi(): void {
+    const error = this.error;
+    if (!error || !this.canFix) return;
+    if (!this.chatOpen) this.toggleChat();
+    // The chat is there once the view shows it
+    setTimeout(() => {
+      const chat = this.chat;
+      if (!chat || chat.tracker.busy()) return;
+      chat.setPrompt(this.translate("Ai_FixSqlPrompt"));
+      // The handler reads it at once, before its first wait
+      this.errorToFix = error;
+      void chat.send();
+      this.errorToFix = "";
+    }, this.chat ? 0 : 50);
   }
 
   protected toggleChat(): void {
@@ -258,8 +319,9 @@ export class SqlDialogComponent extends Ventana<PeticionSqlDialog, string | unde
     try {
       const readRequest = new ReadReportRequest();
       readRequest.operation = ReadReportOperation.ReadDataset;
-      readRequest.report = this.report;
       const sqlNormalized = this.currentSql();
+      // A parameter the AI has just made runs with its type and value before «Aceptar» puts it in the report
+      readRequest.report = this.report && this.dataInfo ? reportWith(this.report, this.dataInfo, this.parameterChanges(sqlNormalized)) : this.report;
       readRequest.expression = sqlNormalized;
       readRequest.datasetName = this.datasetName;
       const response = await this.reportService.getReadReportResponse(readRequest);
@@ -304,6 +366,9 @@ export class SqlDialogComponent extends Ventana<PeticionSqlDialog, string | unde
       // An audit of exactly this SQL goes back with it, to be written once the dataset has it.
       if (this.pendingAudit && sameSql(this.pendingAudit.sql, sql)) this.peticion.audit = this.pendingAudit;
     }
+    // The parameters of the AI the accepted SQL names: the caller puts them in the report with it.
+    const parameters = this.parameterChanges(sql);
+    if (parameters.created.length || parameters.linked.length || parameters.unlinked.length) this.peticion.parameters = parameters;
     // The part of the database chosen in the editor goes back too, for the dataset to keep it (D3).
     this.peticion.schema = this.editor?.acceptSchema() ?? undefined;
     this.cerrarModal(sql);
@@ -354,6 +419,8 @@ export class PeticionSqlDialog {
    * HubSchemaId when it is the Hub schema of an Agent connection. Absent: nothing was chosen, or nothing to keep.
    */
   public schema?: { schemaName: string; hubSchemaId?: number };
+  /** Out: what the AI's SQL changes in the parameters of the report (new ones, their link to the dataset). Absent: nothing. */
+  public parameters?: SqlParameterChanges;
 }
 
 /** An audit (ExplainSQL) and the SQL text it explains. */
@@ -366,13 +433,16 @@ export interface SqlAudit {
 /**
  * Where a database put the error, from its message: PostgreSQL says "POSITION: n" (a character
  * offset), Firebird "line n, column m", SQL Server "Line n". Nothing located → the first line.
+ * Firebird's unknown column goes to its name in the text: the position it gives may be another one.
  */
 export function locateSqlError(message: string, sql: string): SqlErrorMarker {
   const marker: SqlErrorMarker = { message };
+  const unknown = /Column unknown\s+([^\r\n]+)/i.exec(message);
   let m = /line\s+(\d+),\s*column\s+(\d+)/i.exec(message);
   if (m) {
     marker.line = Number(m[1]);
     marker.column = Number(m[2]);
+    if (unknown) locateName(marker, unknown[1], sql);
     return marker;
   }
   m = /position:\s*(\d+)/i.exec(message);
@@ -386,6 +456,25 @@ export function locateSqlError(message: string, sql: string): SqlErrorMarker {
   m = /\bline\s+(\d+)/i.exec(message);
   if (m) marker.line = Number(m[1]);
   return marker;
+}
+
+/** Moves the marker to a name (`X`, `A.X`, `"A"."X"`) of the text: the one nearest to the position it had. */
+function locateName(marker: SqlErrorMarker, name: string, sql: string): void {
+  const parts = name.trim().split(".").map((p) => p.replace(/"/g, "").trim()).filter((p) => p);
+  if (!parts.length) return;
+  const word = parts.map((p) => '"?' + p.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + '"?').join("\\s*\\.\\s*");
+  const lines = sql.split("\n");
+  const given = lines.slice(0, (marker.line ?? 1) - 1).reduce((n, l) => n + l.length + 1, 0) + (marker.column ?? 1) - 1;
+  let best = -1;
+  for (const m of sql.matchAll(new RegExp("(?<![\\w$])" + word + "(?![\\w$])", "gi"))) {
+    // The column itself, not its table: what the editor underlines is one word
+    const at = m.index + m[0].toUpperCase().lastIndexOf(parts[parts.length - 1].toUpperCase());
+    if (best < 0 || Math.abs(at - given) < Math.abs(best - given)) best = at;
+  }
+  if (best < 0) return;
+  const before = sql.slice(0, best);
+  marker.line = before.split("\n").length;
+  marker.column = best - before.lastIndexOf("\n");
 }
 
 function readFlag(key: string, fallback: boolean): boolean {

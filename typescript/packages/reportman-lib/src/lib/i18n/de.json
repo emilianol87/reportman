@@ -1506,6 +1506,8 @@
   "Ai_SqlChatInitial": "Beschreiben Sie in natürlicher Sprache die Abfrage, die Sie brauchen, oder bitten Sie um eine Änderung am SQL im Editor. Klicken Sie auf „Übernehmen“, um das vorgeschlagene SQL in den Editor zu übernehmen (Ctrl+Z macht es rückgängig).",
   "Ai_ExprChatInitial": "Beschreiben Sie den Ausdruck, den Sie brauchen (Felder, Berechnungen, Format), oder bitten Sie darum, den aktuellen zu korrigieren. Klicken Sie auf „Übernehmen“, um ihn in den Editor zu übernehmen.",
   "Ai_SqlApplied": "SQL in den Editor übernommen.",
+  "Ai_FixSql": "Mit der KI korrigieren",
+  "Ai_FixSqlPrompt": "Korrigiere die Abfrage: Die Datenbank hat diesen Fehler gemeldet.",
   "Ai_ExpressionApplied": "Ausdruck in den Editor übernommen.",
   "Ai_ExpressionGenerated": "Ausdruck generiert.",
   "Ai_Fixing": "Der vorgeschlagene Ausdruck ist ungültig; eine Korrektur wird angefordert…",

@@ -118,10 +118,12 @@ public sealed class DatasetColumnsCache
         IDbTransaction? ownTransaction = null;
         try
         {
+            // Before the connections: binding them converts the SQL of a report of Delphi (:name → @NAME), and only
+            // a substitution parameter already linked to the dataset keeps its text to be replaced.
+            foreach (var parameter in parameters) LinkParameter(report, alias, parameter);
             _documents.BindConnections(report);
             try { ReportParameters.ApplyDefaults(report); }
             catch (Exception ex) { _logger.LogInformation("Parameter defaults for the copilot's SQL failed: {Message}", ex.Message); }
-            foreach (var parameter in parameters) LinkParameter(report, alias, parameter);
             report.UpdateParamsBeforeOpen(report.DataInfo.IndexOf(alias), true);
 
             database = report.DatabaseInfo[databaseIndex];
@@ -145,21 +147,23 @@ public sealed class DatasetColumnsCache
             }
             using var disposeCommand = command;
             command.CommandTimeout = 60;
-            command.CommandText = SqlAsTheReportRunsIt(report, alias, sql);
+            command.CommandText = SqlAsTheReportRunsIt(report, alias, probe.SQL);
             AddBoundParameters(command, report, alias);
             using var reader = command.ExecuteReader(CommandBehavior.SchemaOnly);
-            var schema = reader.GetSchemaTable();
-            var columns = new List<Column>();
-            if (schema != null)
+            // Named by the engine's own dataset, as DataInfo.Connect fills it: two columns of the same name are
+            // NOMBRE and NOMBRE1 on a connection the host opened, and an error on one the engine opens.
+            using var data = new ReportDataset();
+            if (database.SqlExecuter != null)
             {
-                foreach (DataRow row in schema.Rows)
-                {
-                    var name = Convert.ToString(row["ColumnName"]) ?? "";
-                    var type = schema.Columns.Contains("DataType") && row["DataType"] is Type t ? t : typeof(string);
-                    if (name.Length > 0) columns.Add(new Column(name, type.ToString()));
-                }
+                var table = new DataTable();
+                table.Load(reader);
+                data.CurrentView = new DataView(table);
             }
-            return columns;
+            else
+            {
+                data.CurrentReader = reader;
+            }
+            return data.Columns.Cast<DataColumn>().Select(c => new Column(c.ColumnName, c.DataType.ToString())).ToList();
         }
         finally
         {
@@ -196,7 +200,7 @@ public sealed class DatasetColumnsCache
             if (p.Datasets.IndexOf(datasetAlias) < 0) continue;
             if (p.ParamType is ParamType.Subst or ParamType.Multiple or ParamType.SubstExpre or ParamType.SubsExpreList) continue;
             var parameter = command.CreateParameter();
-            parameter.ParameterName = p.Alias;
+            parameter.ParameterName = DataInfo.SqlParameterName(command.CommandText, p.Alias);
             parameter.Direction = ParameterDirection.Input;
             var value = p.LastValue.AsObject();
             parameter.DbType = ParameterDbType.For(command, p.Value.GetDbType(), value);

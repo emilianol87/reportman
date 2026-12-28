@@ -5,7 +5,8 @@ import { loadMonaco } from '../monaco-loader';
 import type * as Monaco from 'monaco-editor';
 import { TranslationService } from '../../services/translator.service';
 import { DESIGNER_HOST, resolveDesignerHost } from '../../server/designer-host';
-import { DESIGNER_AI, DesignerAi, DesignerAiSchemaInfo, DesignerAiSchemaTable, DesignerAiSqlParameter } from '../../shell/designer-ai';
+import { DESIGNER_AI, DesignerAi, DesignerAiSchemaInfo, DesignerAiSchemaTable, DesignerAiSqlParameter, DesignerAiSqlRuntime } from '../../shell/designer-ai';
+import { parameterPrefix } from '../../models/sql-parameters';
 import { AiInferenceTracker } from '../../ai/ai-inference-tracker';
 import { AiProgress } from '../../ai/ai-types';
 import { AiUsageHeaderComponent } from '../../ai/ai-usage-header.component';
@@ -95,6 +96,8 @@ export class SqlEditorComponent implements OnInit, AfterViewInit, OnDestroy {
   @Input() hubSchemaId?: number;
   /** The report's parameters, offered as placeholders and sent to the AI. */
   @Input() parameters: DesignerAiSqlParameter[] = [];
+  /** How the SQL of the connection writes its parameters: `:name` with a Delphi driver, `@name` with .NET. */
+  @Input() runtime: DesignerAiSqlRuntime = 'ADO_Net';
   /** The schema of the connection alias (tables, columns, dialect, its subschemas). */
   @Input() set schema(value: DesignerAiSchemaInfo | null | undefined) {
     this._schema = value ?? null;
@@ -421,9 +424,10 @@ export class SqlEditorComponent implements OnInit, AfterViewInit, OnDestroy {
       }));
     });
 
-    // The report's parameters, with the placeholder prefix of .NET drivers.
+    // The report's parameters, with the placeholder prefix of the connection.
+    const prefix = parameterPrefix(this.runtime);
     this.parameters.forEach((p, i) => items.push({
-      label: '@' + p.name, kind: Kind.Variable, insertText: '@' + p.name, range, sortText: '2' + String(i).padStart(4, '0'), detail: p.dataType || this.t.TranslateStr(249),
+      label: prefix + p.name, kind: Kind.Variable, insertText: prefix + p.name, range, sortText: '2' + String(i).padStart(4, '0'), detail: p.dataType || this.t.TranslateStr(249),
     }));
 
     SQL_KEYWORDS.forEach((k, i) => items.push({ label: k, kind: Kind.Keyword, insertText: k, range, sortText: '3' + String(i).padStart(4, '0') }));
@@ -516,7 +520,7 @@ export class SqlEditorComponent implements OnInit, AfterViewInit, OnDestroy {
     const signal = this.tracker.begin();
     try {
       const result = await ai.suggestSqlCode(
-        { sql: request.sql, cursorPosition: request.offset, databaseAlias: this.databaseAlias, ...this.schemaContext(), parameters: this.parameters },
+        { sql: request.sql, cursorPosition: request.offset, databaseAlias: this.databaseAlias, ...this.schemaContext(), parameters: this.parameters, runtime: this.runtime },
         (p) => { this.tracker.progress(p); this.aiProgress.emit(p); },
         signal,
       );

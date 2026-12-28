@@ -156,6 +156,12 @@ export interface DesignerAiSqlParameter {
   dataType?: string;
 }
 
+/**
+ * What runs the SQL of a connection, which decides how its parameters are written: `Delphi` (a connection of a Delphi
+ * driver, `:name`) or `ADO_Net` (.NET and the Agents, `@name`). The names of the cloud's RuntimeDb.
+ */
+export type DesignerAiSqlRuntime = "ADO_Net" | "Delphi";
+
 export interface DesignerAiSqlCodeContext {
   sql: string;
   /** Character offset of the caret inside sql. */
@@ -166,6 +172,8 @@ export interface DesignerAiSqlCodeContext {
   /** A Hub schema chosen in the dialog (its selector): the AI reads it instead of what the connection alias resolves to. */
   hubSchemaId?: number;
   parameters?: DesignerAiSqlParameter[];
+  /** How the SQL writes its parameters; absent, as .NET. */
+  runtime?: DesignerAiSqlRuntime;
 }
 
 export interface DesignerAiSqlChatContext {
@@ -178,6 +186,14 @@ export interface DesignerAiSqlChatContext {
   /** A Hub schema chosen in the dialog (its selector): the AI reads it instead of what the connection alias resolves to. */
   hubSchemaId?: number;
   parameters?: DesignerAiSqlParameter[];
+  /** How the SQL writes its parameters; absent, as .NET. */
+  runtime?: DesignerAiSqlRuntime;
+}
+
+/** A SQL that did not run, for the AI to repair it: `sqlToRefine` is that SQL and `prompt` what the person asked for. */
+export interface DesignerAiSqlFixContext extends DesignerAiSqlChatContext {
+  /** The database's own words. */
+  errorMessage: string;
 }
 
 export interface DesignerAiExplainContext {
@@ -248,6 +264,8 @@ export interface DesignerAi {
   // ---- inferences ----
   suggestSqlCode(context: DesignerAiSqlCodeContext, onProgress: AiProgressHandler, signal: AbortSignal): Promise<AiSqlCodeSuggestions>;
   translateToSql(context: DesignerAiSqlChatContext, onProgress: AiProgressHandler, signal: AbortSignal): Promise<AiSqlResult>;
+  /** Repairs a SQL the database refused, with its error. Optional: without it the SQL dialog does not offer it. */
+  fixSql?(context: DesignerAiSqlFixContext, onProgress: AiProgressHandler, signal: AbortSignal): Promise<AiSqlResult>;
   explainSql(context: DesignerAiExplainContext, onProgress: AiProgressHandler, signal: AbortSignal): Promise<AiTextResult>;
   suggestExpression(context: DesignerAiExpressionContext, onProgress: AiProgressHandler, signal: AbortSignal): Promise<AiExpressionResult>;
   /**

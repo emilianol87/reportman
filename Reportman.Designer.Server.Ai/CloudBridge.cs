@@ -29,6 +29,7 @@ public sealed class CloudBridge
     public static readonly IReadOnlyDictionary<string, string> Routes = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
     {
         ["NlToSql/TranslateToSQLStream"] = "POST",
+        ["NlToSql/FixSQLStream"] = "POST",
         ["NlToSql/SuggestSqlCodeStream"] = "POST",
         ["NlToSql/ExplainSQLStream"] = "POST",
         // «Analizar con IA» of the local schema screen: the schema goes inline, nothing is stored in the cloud.

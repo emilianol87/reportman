@@ -290,12 +290,14 @@ namespace Reportman.Reporting
                     // "WI-V5.0.1.1469 Firebird 5.0": the major version follows the V.
                     int v = version.IndexOf("-V", StringComparison.OrdinalIgnoreCase);
                     char major = v >= 0 && v + 2 < version.Length ? version[v + 2] : '5';
+                    if (major == '1')
+                        return "Firebird1";
+                    if (IsSqlDialect1(connection.ConnectionString))
+                        return "Firebird2Dialect1";
                     if (major == '2' || major == '3')
                         return "Firebird2";
                     if (major == '4')
                         return "Firebird4";
-                    if (major == '1')
-                        return "Firebird1";
                     return "Firebird5";
                 case Family.PostgreSQL:
                     return "PostgreSQL";
@@ -313,6 +315,28 @@ namespace Reportman.Reporting
                 default:
                     return "Default";
             }
+        }
+
+        /// <summary>
+        /// Whether a Firebird connection asks for the SQL dialect 1, where a text in double quotes is a literal and
+        /// not a name: the connection decides how its SQL is read, not the database. Reportman AI has one dialect for
+        /// it, whatever the version of the server.
+        /// </summary>
+        public static bool IsSqlDialect1(string connectionString)
+        {
+            try
+            {
+                DbConnectionStringBuilder builder = new DbConnectionStringBuilder();
+                builder.ConnectionString = connectionString ?? "";
+                foreach (string key in new string[] { "dialect", "sql dialect" })
+                {
+                    object value;
+                    if (builder.TryGetValue(key, out value))
+                        return Convert.ToString(value, System.Globalization.CultureInfo.InvariantCulture).Trim() == "1";
+                }
+            }
+            catch (ArgumentException) { }
+            return false;
         }
 
         /// <summary>
