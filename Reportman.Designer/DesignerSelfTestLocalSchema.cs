@@ -35,7 +35,7 @@ namespace Reportman.Designer
     /// and the threshold at five) and the lists that paint only what they show. And the progress of the reads of the
     /// database (their phases and rows in order, a read cancelled that changes nothing, the status line). And Export all and
     /// Import all of the whole file (merge, replace, what has content, what is not a whole file, the round trip), the same
-    /// cases as the Delphi designer and Reportman Server.
+    /// cases as the Delphi designer and Reportman Server. And the plans a large schema is too large for.
     /// </summary>
     public static class DesignerSelfTestLocalSchema
     {
@@ -107,6 +107,7 @@ namespace Reportman.Designer
             RunCheck(log, "import all: the relations of the database", TestImportAllDatabaseRelations);
             RunCheck(log, "import all: a large catalog reads first", TestImportAllLargeCatalog);
             RunCheck(log, "import all: the strings 2043-2053", TestImportAllStrings);
+            RunCheck(log, "large schemas: the plans they are too large for", TestSchemaLimits);
             failed = log.Failed;
             return log.ToString();
         }
@@ -151,6 +152,39 @@ namespace Reportman.Designer
             catch (Exception ex)
             {
                 log.Check(false, "exception: " + ex);
+            }
+        }
+
+        /// <summary>
+        /// Only a guest or a Free account has a limit with the cloud AI: with a paid plan the cloud searches in a large
+        /// schema the tables each request needs.
+        /// </summary>
+        private static void TestSchemaLimits(LocalSchemaLog log)
+        {
+            const string tiers = "[{\"id\":1,\"name\":\"Guest\",\"maxTables\":15,\"maxColumnsPerTable\":25}," +
+                "{\"id\":2,\"name\":\"Free\",\"maxTables\":15,\"maxColumnsPerTable\":25}," +
+                "{\"id\":4,\"name\":\"Pro\",\"maxTables\":100,\"maxColumnsPerTable\":120}," +
+                "{\"id\":5,\"name\":\"Enterprise\",\"maxTables\":300,\"maxColumnsPerTable\":250}]";
+            using (var doc = System.Text.Json.JsonDocument.Parse(tiers))
+            {
+                Func<long, long, int, int, bool> over = (tierId, dailyMax, tables, widest) =>
+                {
+                    // The limits of the plan before do not stay
+                    var profile = new RpProfile { TierId = tierId, DailyMax = dailyMax, MaxTables = 1, MaxColumnsPerTable = 1 };
+                    RpAuthManager.SetSchemaLimits(profile, doc.RootElement);
+                    return LocalSchemaEditing.IsOverPlan(tables, widest, profile.MaxTables, profile.MaxColumnsPerTable);
+                };
+                log.Check(!over(4, 5000, 835, 405), "Pro has no limit");
+                log.Check(!over(5, 20000, 835, 405), "Enterprise has no limit");
+                log.Check(!over(5, 0, 835, 405), "a paid plan without credits of the day has no limit");
+                log.Check(!over(2, 500, 835, 405), "the paid plan of another product, over Free, has no limit");
+                log.Check(!over(9, 0, 835, 405), "a plan that is not in the list has no limit");
+                foreach (long tierId in new long[] { 1, 2 })
+                {
+                    log.Check(over(tierId, 0, 16, 3), "too many tables for the plan " + tierId.ToString());
+                    log.Check(over(tierId, 0, 5, 26), "too many columns for the plan " + tierId.ToString());
+                    log.Check(!over(tierId, 0, 15, 25), "a schema that fits the plan " + tierId.ToString());
+                }
             }
         }
 

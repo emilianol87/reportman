@@ -813,9 +813,8 @@ namespace Reportman.Designer
 
         /// <summary>
         /// Reads from the "tiers" array the Hub returns with the profile the login gift (the
-        /// MaxFreeCredits of the Free tier, id 2) and the schema limits of the account's own tier
-        /// (<see cref="RpProfile.MaxTables"/>, <see cref="RpProfile.MaxColumnsPerTable"/>). Leaves the
-        /// defaults when the array is missing.
+        /// MaxFreeCredits of the Free tier, id 2) and the schema limits of the account
+        /// (<see cref="SetSchemaLimits"/>). Leaves the defaults when the array is missing.
         /// </summary>
         private void ParseTiersJson(JsonElement root)
         {
@@ -824,8 +823,7 @@ namespace Reportman.Designer
                 return;
             if (tiers.ValueKind != JsonValueKind.Array)
                 return;
-            RpProfile profile = Profile;
-            string currentTierId = profile.TierId.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            SetSchemaLimits(Profile, tiers);
             foreach (var tier in tiers.EnumerateArray())
             {
                 if (tier.ValueKind != JsonValueKind.Object)
@@ -838,12 +836,30 @@ namespace Reportman.Designer
                     if (TryGetString(tier, "maxFreeCredits", out value) && long.TryParse(value, out var credits) && credits > 0)
                         LoginGiftCredits = credits;
                 }
-                // The limits of the schema the cloud AI reads in the account's plan (0 or less: none)
-                if (id == currentTierId)
-                {
-                    profile.MaxTables = TryGetString(tier, "maxTables", out value) && int.TryParse(value, out var maxTables) ? maxTables : 0;
-                    profile.MaxColumnsPerTable = TryGetString(tier, "maxColumnsPerTable", out value) && int.TryParse(value, out var maxColumns) ? maxColumns : 0;
-                }
+            }
+        }
+
+        /// <summary>
+        /// The limits of the schema the cloud AI reads (<see cref="RpProfile.MaxTables"/>,
+        /// <see cref="RpProfile.MaxColumnsPerTable"/>), from the tier of a guest or a Free account. A paid
+        /// plan has none: of a large schema the cloud searches the tables each request needs.
+        /// </summary>
+        internal static void SetSchemaLimits(RpProfile profile, JsonElement tiers)
+        {
+            profile.MaxTables = 0;
+            profile.MaxColumnsPerTable = 0;
+            // The rule of the AI.Api: a plan over Free, or the credits of the day the plan of another product gives
+            if (profile.TierId > 2 || profile.DailyMax > 0 || tiers.ValueKind != JsonValueKind.Array)
+                return;
+            string currentTierId = profile.TierId.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            foreach (var tier in tiers.EnumerateArray())
+            {
+                string value;
+                if (tier.ValueKind != JsonValueKind.Object || !TryGetString(tier, "id", out value) || value != currentTierId)
+                    continue;
+                profile.MaxTables = TryGetString(tier, "maxTables", out value) && int.TryParse(value, out var maxTables) ? maxTables : 0;
+                profile.MaxColumnsPerTable = TryGetString(tier, "maxColumnsPerTable", out value) && int.TryParse(value, out var maxColumns) ? maxColumns : 0;
+                return;
             }
         }
 
@@ -1310,13 +1326,14 @@ namespace Reportman.Designer
         /// </summary>
         public long Credits { get; set; }
         /// <summary>
-        /// Gets or sets the most tables a schema can have for the cloud AI in the user's tier (read from
-        /// the tiers the Hub sends with the profile); 0 or less is no limit, or not known yet.
+        /// Gets or sets the most tables a schema can have for the cloud AI with a guest or a Free account
+        /// (read from the tiers the Hub sends with the profile); 0 or less is no limit (a paid plan), or not
+        /// known yet.
         /// </summary>
         public int MaxTables { get; set; }
         /// <summary>
-        /// Gets or sets the most columns the widest table of a schema can have for the cloud AI in the
-        /// user's tier; 0 or less is no limit, or not known yet.
+        /// Gets or sets the most columns the widest table of a schema can have for the cloud AI with a guest
+        /// or a Free account; 0 or less is no limit (a paid plan), or not known yet.
         /// </summary>
         public int MaxColumnsPerTable { get; set; }
     }
