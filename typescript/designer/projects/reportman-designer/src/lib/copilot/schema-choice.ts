@@ -60,7 +60,7 @@ export class SchemaChoice {
    */
   constructor(private readonly options: { scope?: AiScope; selectedHub?: () => DatabaseConfig | null } = {}) {}
 
-  /** Over the plan with the cloud AI (the AI on an Agent has no limit; unknown limits: no mark). */
+  /** Too large for a guest or a Free account with the cloud AI (a paid plan and the AI on an Agent have no limit; unknown limits: no mark). */
   private overPlan(tables: { columns?: unknown[] }[]): boolean {
     if (this.aiConfig.selection(this.options.scope ?? 'report').tier() === 'LocalAgent') return false;
     const limits = this.aiAccount.planLimits();

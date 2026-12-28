@@ -1677,6 +1677,6 @@
   "CopilotConfigureSchemas": "Schemas konfigurieren",
   "CopilotNotInHub": "Diese Verbindung ist nicht im Hub",
   "CopilotLocalSchemasAdminOnly": "Nur wer Berichte entwirft, kann die lokalen Schemas bearbeiten",
-  "CopilotOverPlan": "Mehr, als Ihr Tarif mit der KI in der Cloud erlaubt: Wählen Sie ein kleineres Schema oder nutzen Sie die KI Ihres Agents.",
+  "CopilotOverPlan": "Zu groß für den kostenlosen Tarif mit der KI in der Cloud: Wählen Sie ein kleineres Schema, nutzen Sie die KI Ihres Agents oder wechseln Sie zu einem kostenpflichtigen Tarif.",
   "CopilotChooseSubschema": "Wähle ein Unterschema von {{alias}} oder lege eines mit «Neues lokales Schema…» an: die KI erhält nur ein Unterschema."
 }

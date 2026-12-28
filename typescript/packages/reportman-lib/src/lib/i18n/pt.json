@@ -1721,6 +1721,6 @@
   "CopilotConfigureSchemas": "Configurar os esquemas",
   "CopilotNotInHub": "Esta conexão não está no Hub",
   "CopilotLocalSchemasAdminOnly": "Só quem desenha relatórios pode editar os esquemas locais",
-  "CopilotOverPlan": "Mais do que o seu plano permite com a IA na nuvem: escolha um esquema menor ou use a IA do seu Agent.",
+  "CopilotOverPlan": "Grande demais para o plano gratuito com a IA na nuvem: escolha um esquema menor, use a IA do seu Agent ou mude para um plano pago.",
   "CopilotChooseSubschema": "Escolha um subesquema de {{alias}}, ou crie um com «Novo esquema local…»: a IA só recebe um subesquema."
 }

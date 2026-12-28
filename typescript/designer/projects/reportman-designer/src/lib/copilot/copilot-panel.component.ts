@@ -271,7 +271,8 @@ export class CopilotPanelComponent implements OnInit {
     const editor = this.editor();
     if (!editor?.report) return;
     // F8: to the AI goes a subschema of the connection's file or a cloud schema, never the whole dictionary; and a
-    // schema over the plan is not sent to the cloud (the AI on an Agent has no limit: no ⚠ then). Nothing is called.
+    // schema too large for a guest or a Free account is not sent to the cloud (no ⚠ with a paid plan, whose large schemas
+    // the cloud searches, nor with the AI on an Agent). Nothing is called.
     if (this.schemas.missingSubschema() || (this.schemas.info()?.source === 'file' && this.schemas.selectedKey().startsWith('local:') && !this.reportConfig())) {
       chat.addError(this.t.t('CopilotChooseSubschema', { alias: this.schemas.alias() }));
       return;

@@ -1721,6 +1721,6 @@
   "CopilotConfigureSchemas": "Configura els esquemes",
   "CopilotNotInHub": "Aquesta connexió no és al Hub",
   "CopilotLocalSchemasAdminOnly": "Només qui dissenya informes pot editar els esquemes locals",
-  "CopilotOverPlan": "Més del que permet el teu pla amb la IA al núvol: tria un esquema més petit o fes servir la IA del teu Agent.",
+  "CopilotOverPlan": "Massa gran per al pla gratuït amb la IA al núvol: tria un esquema més petit, fes servir la IA del teu Agent o canvia a un pla de pagament.",
   "CopilotChooseSubschema": "Tria un subesquema de {{alias}}, o crea'n un amb «Nou esquema local…»: a la IA només li arriba un subesquema."
 }

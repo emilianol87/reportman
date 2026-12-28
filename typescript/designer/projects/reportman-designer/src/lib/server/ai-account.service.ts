@@ -76,11 +76,15 @@ export class AiAccountService implements DesignerAiAccount {
   /** The plans of the product, as the status answers them (Tier: maxTables, maxColumnsPerTable…). */
   readonly tiers = signal<any[]>([]);
   /**
-   * What the account's plan lets the cloud AI read of a schema (0 = no limit): the copilot marks with ⚠ a
-   * schema that goes over it, which the cloud would refuse (the AI on an Agent has no limit). Null until known.
+   * What a guest or a Free account lets the cloud AI read of a schema (0 = no limit): the copilot marks with ⚠ a
+   * schema that goes over it and sends nothing (the AI on an Agent has no limit). Null, no limit, with a paid plan (of
+   * a large schema the cloud searches the tables each request needs), and with a plan that is not known: a host's
+   * account that does not say its plan is not a guest's, and the cloud knows who pays.
    */
   readonly planLimits = computed<{ maxTables: number; maxColumns: number } | null>(() => {
-    const tier = this.tiers().find((t) => Number(t?.id ?? t?.Id) === this.tierId());
+    const p = this.profile();
+    if (!p?.tierId || p.tierId > 2 || (p.dailyMax ?? 0) > 0) return null;
+    const tier = this.tiers().find((t) => Number(t?.id ?? t?.Id) === p.tierId);
     return tier ? { maxTables: Number(tier.maxTables ?? tier.MaxTables ?? 0), maxColumns: Number(tier.maxColumnsPerTable ?? tier.MaxColumnsPerTable ?? 0) } : null;
   });
 

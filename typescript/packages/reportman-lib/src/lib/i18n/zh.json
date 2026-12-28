@@ -594,6 +594,6 @@
   "CopilotConfigureSchemas": "配置架构",
   "CopilotNotInHub": "此连接不在 Hub 中",
   "CopilotLocalSchemasAdminOnly": "只有设计报表的用户可以编辑本地架构",
-  "CopilotOverPlan": "超出了您的套餐在云端 AI 下允许的范围：请选择更小的架构，或使用您的 Agent 上的 AI。",
+  "CopilotOverPlan": "对于免费套餐的云端 AI 来说太大：请选择更小的架构、使用您的 Agent 上的 AI，或改用付费套餐。",
   "CopilotChooseSubschema": "请选择 {{alias}} 的一个子架构，或使用「新建本地架构…」创建一个：AI 只接收子架构。"
 }

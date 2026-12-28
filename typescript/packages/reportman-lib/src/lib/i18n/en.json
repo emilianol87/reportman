@@ -1721,6 +1721,6 @@
   "CopilotConfigureSchemas": "Configure the schemas",
   "CopilotNotInHub": "This connection is not in the Hub",
   "CopilotLocalSchemasAdminOnly": "Only someone who designs reports can edit the local schemas",
-  "CopilotOverPlan": "More than your plan allows with the AI in the cloud: choose a smaller schema or use the AI on your Agent.",
+  "CopilotOverPlan": "Too large for the free plan with the AI in the cloud: choose a smaller schema, use the AI on your Agent or change to a paid plan.",
   "CopilotChooseSubschema": "Choose a subschema of {{alias}}, or make one with «New local schema…»: the AI only receives a subschema."
 }
