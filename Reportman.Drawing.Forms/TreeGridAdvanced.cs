@@ -650,7 +650,9 @@ namespace Reportman.Drawing.Forms
                 }
                 i++;
             }
-            Clipboard.SetDataObject(nresult.ToString(), false);
+            // The format is given, as Clipboard.SetText does: since .NET 10.0.13 (dotnet/winforms PR 14982)
+            // GetText does not convert a plain string and returns an empty text in the same process
+            Clipboard.SetDataObject(new DataObject(DataFormats.UnicodeText, nresult.ToString()), false);
         }
 
     }

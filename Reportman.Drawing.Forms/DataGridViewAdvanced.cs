@@ -1296,6 +1296,10 @@ namespace Reportman.Drawing.Forms
             if (CurrentCell == null)
                 return;
 
+            // Position is read before disabling the grid: Enabled = false moves the focus out of the
+            // grid, which discards the new row and changes CurrentCell (null if there are no more rows)
+            int initialcolumn = CurrentCell.ColumnIndex;
+            int initialrow = CurrentCell.RowIndex;
             bool oldEnabled = Enabled;
             DataTable ntable = null;
             if (DataSource is DataView)
@@ -1333,105 +1337,100 @@ namespace Reportman.Drawing.Forms
             Enabled = false;
             try
             {
-                if (CurrentCell != null)
+                string s = Clipboard.GetText();
+				List<List<string>> lines = ParseClipboardTable(s);
+				if (lines.Count > 1000)
                 {
-                    int initialcolumn = CurrentCell.ColumnIndex;
-                    int initialrow = CurrentCell.RowIndex;
-                    string s = Clipboard.GetText();
-					List<List<string>> lines = ParseClipboardTable(s);
-					if (lines.Count > 1000)
+                    if (Visible)
                     {
-                        if (Visible)
-                        {
-                            makevisible = true;
-                            Visible = false;
-                        }
+                        makevisible = true;
+                        Visible = false;
                     }
-					foreach (List<string> words in lines)
+                }
+				foreach (List<string> words in lines)
+                {
+					if (words.Count > 0)
                     {
-						if (words.Count > 0)
+                        DataRow nrow;
+                        bool added = false;
+                        if (this.Rows.Count <= initialrow)
                         {
-                            DataRow nrow;
-                            bool added = false;
-                            if (this.Rows.Count <= initialrow)
+                            this.BindingContext[this.DataSource, DataMember].CancelCurrentEdit();
+                            this.BindingContext[this.DataSource, DataMember].AddNew();
+                            nrow = ((DataRowView)this.BindingContext[this.DataSource, DataMember].Current).Row;
+                            added = true;
+                        }
+                        else
+                        {
+                            DataGridViewRow nvrow;
+                            nvrow = this.Rows[initialrow];
+                            // DataView nv = (DataView)nvrow.DataBoundItem;
+                            if (nvrow.DataBoundItem == null)
                             {
+                                //nrow = ntable.NewRow();
                                 this.BindingContext[this.DataSource, DataMember].CancelCurrentEdit();
                                 this.BindingContext[this.DataSource, DataMember].AddNew();
                                 nrow = ((DataRowView)this.BindingContext[this.DataSource, DataMember].Current).Row;
                                 added = true;
                             }
                             else
+                                nrow = ((DataRowView)nvrow.DataBoundItem).Row;
+                        }
+                        int col = initialcolumn - 1;
+						for (int i = 0; i < words.Count; i++)
+                        {
+							string word = words[i].Trim();
+                            while (col < Columns.Count)
                             {
-                                DataGridViewRow nvrow;
-                                nvrow = this.Rows[initialrow];
-                                // DataView nv = (DataView)nvrow.DataBoundItem;
-                                if (nvrow.DataBoundItem == null)
-                                {
-                                    //nrow = ntable.NewRow();
-                                    this.BindingContext[this.DataSource, DataMember].CancelCurrentEdit();
-                                    this.BindingContext[this.DataSource, DataMember].AddNew();
-                                    nrow = ((DataRowView)this.BindingContext[this.DataSource, DataMember].Current).Row;
-                                    added = true;
-                                }
-                                else
-                                    nrow = ((DataRowView)nvrow.DataBoundItem).Row;
-                            }
-                            int col = initialcolumn - 1;
-							for (int i = 0; i < words.Count; i++)
-                            {
-								string word = words[i].Trim();
-                                while (col < Columns.Count)
-                                {
-                                    col++;
-                                    if (col < Columns.Count)
-                                        if (Columns[col].Visible)
-                                            break;
-                                }
+                                col++;
                                 if (col < Columns.Count)
+                                    if (Columns[col].Visible)
+                                        break;
+                            }
+                            if (col < Columns.Count)
+                            {
+                                if (!Columns[col].ReadOnly)
                                 {
-                                    if (!Columns[col].ReadOnly)
+                                    // Binary
+                                    string propname = Columns[col].DataPropertyName;
+                                    if (Columns[col] is DataGridViewImageColumn)
                                     {
-                                        // Binary
-                                        string propname = Columns[col].DataPropertyName;
-                                        if (Columns[col] is DataGridViewImageColumn)
+                                        if (word.Length > 0)
                                         {
-                                            if (word.Length > 0)
-                                            {
 
-                                                nrow[propname] = Convert.FromBase64String(word);
-                                            }
-                                            else
-                                            {
-                                                if(propname.Trim().Length>0)
-                                                    nrow[propname] = DBNull.Value;
-                                            }
+                                            nrow[propname] = Convert.FromBase64String(word);
                                         }
                                         else
                                         {
-                                            if (word.Length > 0)
-                                            {
-                                                if (nrow[propname].ToString() != word)
-                                                    nrow[propname] = word;
-                                            }
-                                            else
-                                            {
-                                                if (assignnulls)
-                                                    nrow[propname] = DBNull.Value;
-                                            }
+                                            if(propname.Trim().Length>0)
+                                                nrow[propname] = DBNull.Value;
+                                        }
+                                    }
+                                    else
+                                    {
+                                        if (word.Length > 0)
+                                        {
+                                            if (nrow[propname].ToString() != word)
+                                                nrow[propname] = word;
+                                        }
+                                        else
+                                        {
+                                            if (assignnulls)
+                                                nrow[propname] = DBNull.Value;
                                         }
                                     }
                                 }
                             }
-                            if (added)
-                            {
-                                this.BindingContext[this.DataSource].EndCurrentEdit();
-                                //ntable.Rows.Add(nrow);
-                            }
-                            initialrow++;
                         }
+                        if (added)
+                        {
+                            this.BindingContext[this.DataSource].EndCurrentEdit();
+                            //ntable.Rows.Add(nrow);
+                        }
+                        initialrow++;
                     }
-                    Invalidate();
                 }
+                Invalidate();
             }
             finally
             {
@@ -1721,7 +1720,9 @@ namespace Reportman.Drawing.Forms
                 }
                 i++;
             }
-            Clipboard.SetDataObject(nresult.ToString(), false);
+            // The format is given, as Clipboard.SetText does: since .NET 10.0.13 (dotnet/winforms PR 14982)
+            // GetText does not convert a plain string and returns an empty text in the same process
+            Clipboard.SetDataObject(new DataObject(DataFormats.UnicodeText, nresult.ToString()), false);
         }
         /// <summary>
         /// Returns the grid row index bound to the given DataRow, or -1 if it is not present.
