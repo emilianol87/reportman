@@ -803,17 +803,28 @@ namespace Reportman.Drawing.Forms
                 case Keys.End:
                     return true;
                 case Keys.Left:
-                    if ((this.textcontrol.SelectionLength == 0)
+                    if (this.textcontrol != null)
+                    {
+                        if ((this.textcontrol.SelectionLength == 0)
                         && (this.textcontrol.SelectionStart == 0))
-                        return false;
+                            return false;
+                        else
+                            return true;
+                    }
                     else
-                        return true;
+                        return false;
                 case Keys.Right:
-                    if ((this.textcontrol.SelectionLength == 0)
-                        && (this.textcontrol.SelectionStart == this.textcontrol.Text.Length))
-                        return false;
+                    if (this.textcontrol != null)
+                    {
+                        if ((this.textcontrol.SelectionLength == 0)
+                            && (this.textcontrol.SelectionStart == this.textcontrol.Text.Length))
+                            return false;
+                        else
+
+                            return true;
+                    }
                     else
-                        return true;
+                        return false;
                 case Keys.Delete:
                     //                    this.textcontrol.Text = "";
                     return true;
