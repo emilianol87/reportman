@@ -9,6 +9,7 @@ import { DatabaseInfo } from "./database-info.js";
 import { ArrayUtil } from "./array-util.js";
 import { Fecha } from "../../util/fecha.js";
 import { Variant, VariantType } from "./variant.js";
+import { childSubReportNames, relinkSubReports } from "../xml/report-links.js";
 
 export class UndoCue {
   public groupId = 0;
@@ -47,20 +48,26 @@ export class UndoCue {
       return undefined;
     }
     const operations: ChangeObjectOperation[] = [];
-    const gId = this.undoOperations[this.undoOperations.length - 1].groupId;
-    let newGroupId = gId;
-    while (newGroupId == gId) {
-      const op = this.undoOperations.pop();
-      if (!op) {
-        break;
+    const children = childSubReportNames(report);
+    try {
+      const gId = this.undoOperations[this.undoOperations.length - 1].groupId;
+      let newGroupId = gId;
+      while (newGroupId == gId) {
+        const op = this.undoOperations.pop();
+        if (!op) {
+          break;
+        }
+        operations.push(op);
+        this.applyOperation(op, true, report);
+        this.redoOperations.push(op);
+        if (this.undoOperations.length == 0) {
+          break;
+        }
+        newGroupId = this.undoOperations[this.undoOperations.length - 1].groupId;
       }
-      operations.push(op);
-      this.applyOperation(op, true, report);
-      this.redoOperations.push(op);
-      if (this.undoOperations.length == 0) {
-        break;
-      }
-      newGroupId = this.undoOperations[this.undoOperations.length - 1].groupId;
+    } finally {
+      // Also after a failure: the operations already applied changed the report
+      relinkSubReports(report, children);
     }
     return operations;
   }
@@ -70,20 +77,26 @@ export class UndoCue {
       return undefined;
     }
     const operations: ChangeObjectOperation[] = [];
-    const gId = this.redoOperations[this.redoOperations.length - 1].groupId;
-    let newGroupId = gId;
-    while (newGroupId == gId) {
-      const op = this.redoOperations.pop();
-      if (!op) {
-        break;
+    const children = childSubReportNames(report);
+    try {
+      const gId = this.redoOperations[this.redoOperations.length - 1].groupId;
+      let newGroupId = gId;
+      while (newGroupId == gId) {
+        const op = this.redoOperations.pop();
+        if (!op) {
+          break;
+        }
+        operations.push(op);
+        this.applyOperation(op, false, report);
+        this.undoOperations.push(op);
+        if (this.redoOperations.length == 0) {
+          break;
+        }
+        newGroupId = this.redoOperations[this.redoOperations.length - 1].groupId;
       }
-      operations.push(op);
-      this.applyOperation(op, false, report);
-      this.undoOperations.push(op);
-      if (this.redoOperations.length == 0) {
-        break;
-      }
-      newGroupId = this.redoOperations[this.redoOperations.length - 1].groupId;
+    } finally {
+      // Also after a failure: the operations already applied changed the report
+      relinkSubReports(report, children);
     }
     return operations;
   }
@@ -210,7 +223,12 @@ export class UndoCue {
           if (!target) {
             throw new Error("Error target not assigned redo operation");
           }
-          report.deleteItem(target as ReportItem, 0);
+          // Each section of a group has its own operation: deleteItem would remove all of them
+          if (target instanceof Section) {
+            report.removeSection(target);
+          } else {
+            report.deleteItem(target as ReportItem, 0);
+          }
           return;
         }
         break;

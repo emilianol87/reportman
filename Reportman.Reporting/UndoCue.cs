@@ -217,6 +217,7 @@ namespace Reportman.Reporting
         {
             if (UndoOperations.Count == 0) return null;
 
+            var children = report.ChildSubReportNames();
             var operations = new List<ChangeObjectOperation>();
             try
             {
@@ -243,6 +244,7 @@ namespace Reportman.Reporting
             {
                 // Also after a failure: the operations already undone changed the report
                 report.Modified = true;
+                report.RelinkSubReports(children);
             }
 
             return operations;
@@ -259,6 +261,7 @@ namespace Reportman.Reporting
         {
             if (RedoOperations.Count == 0) return null;
 
+            var children = report.ChildSubReportNames();
             var operations = new List<ChangeObjectOperation>();
             try
             {
@@ -285,6 +288,7 @@ namespace Reportman.Reporting
             {
                 // Also after a failure: the operations already redone changed the report
                 report.Modified = true;
+                report.RelinkSubReports(children);
             }
 
             return operations;
@@ -644,7 +648,11 @@ namespace Reportman.Reporting
                         // Redo remove operation
                         target = GetComponentByName(operation.ComponentName, report);
                         if (target == null) throw new Exception("Error target not assigned redo operation");
-                        report.DeleteItem((ReportItem)target, 0);
+                        // Each section of a group has its own operation: DeleteItem would remove all of them
+                        if (target is Section)
+                            report.RemoveSection((Section)target);
+                        else
+                            report.DeleteItem((ReportItem)target, 0);
                         return;
                     }
                     break;

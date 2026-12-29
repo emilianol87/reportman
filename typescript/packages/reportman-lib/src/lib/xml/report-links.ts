@@ -52,7 +52,8 @@ const childSubReports = new WeakMap<Section, { name: string; subReport: SubRepor
 /**
  * Links a section to the subreport it prints (C# Section.ChildSubReport), for the name the section
  * has now: the writer saves that subreport's name while the section keeps that name, even if the
- * subreport was renamed or removed since (as C# writes its reference).
+ * subreport was renamed since (as C# writes its reference). Deleting the subreport removes the link
+ * (unlinkSubReport).
  */
 export function setChildSubReport(section: Section, subReport: SubReport | undefined): void {
   childSubReports.set(section, { name: section.childSubReportName ?? "", subReport });
@@ -71,7 +72,8 @@ export function getChildSubReport(report: Report, section: Section): SubReport |
 
 /**
  * UpdateReferences' lookup of a ChildSubReportName in the component list: the key as it is
- * written, else (the last) one whose upper case it is; anything but a subreport is no subreport.
+ * written, else (the last) one that is the same without letter case; anything but a subreport is no
+ * subreport.
  */
 function resolveChildSubReport(report: Report, section: Section): { subReport: SubReport | undefined } | undefined {
   const name = section.childSubReportName ?? "";
@@ -82,8 +84,131 @@ function resolveChildSubReport(report: Report, section: Section): { subReport: S
     return { subReport: item instanceof SubReport ? item : undefined };
   }
   let found: { subReport: SubReport | undefined } | undefined = undefined;
-  for (const [key, item] of components) if (csToUpper(key) === name) found = { subReport: item instanceof SubReport ? item : undefined };
+  const upper = csToUpper(name);
+  for (const [key, item] of components) if (csToUpper(key) === upper) found = { subReport: item instanceof SubReport ? item : undefined };
   return found;
+}
+
+/**
+ * The names of the subreports are compared without letter case: the reader leaves the name a section
+ * has of its child in upper case, and the one of the subreport as it is written.
+ */
+export function sameSubReportName(name: string | undefined | null, other: string | undefined | null): boolean {
+  return !!name && !!other && csToUpper(name) === csToUpper(other);
+}
+
+/** The subreport linked to a section, while the section keeps the name it was linked with. */
+function linkedChild(section: Section): SubReport | undefined {
+  const link = childSubReports.get(section);
+  return link && link.name === (section.childSubReportName ?? "") ? link.subReport : undefined;
+}
+
+function prints(section: Section, child: SubReport): boolean {
+  return linkedChild(section) === child || sameSubReportName(section.childSubReportName, child.name);
+}
+
+/**
+ * BaseReport.SetParent: the parent of a child subreport is the section that prints it, of the ones
+ * that stay. Without any it is a main subreport.
+ */
+function setParent(report: Report, child: SubReport, stays: (section: Section) => boolean): void {
+  for (const subReport of report.subReports) {
+    for (const section of subReport.sections) {
+      if (stays(section) && prints(section, child)) {
+        setParentSubReport(child, subReport);
+        setParentSection(child, section);
+        child.parentSub = csToUpper(subReport.name);
+        child.parentSec = csToUpper(section.name);
+        return;
+      }
+    }
+  }
+  setParentSubReport(child, undefined);
+  setParentSection(child, undefined);
+  child.parentSub = "";
+  child.parentSec = "";
+}
+
+/**
+ * BaseReport.UnlinkSubReport: removes the links with a subreport that is going to be deleted. The
+ * sections that print it do not print any subreport, and the ones it prints become main subreports
+ * (unless another section prints them): a report saved with a link to a deleted subreport does not
+ * open. `unlinked` is told each section before it loses its child, for the undo history.
+ */
+export function unlinkSubReport(report: Report, subReport: SubReport, unlinked?: (section: Section) => void): void {
+  for (const other of report.subReports) {
+    for (const section of other.sections) {
+      if (!prints(section, subReport)) continue;
+      unlinked?.(section);
+      section.childSubReportName = "";
+      childSubReports.delete(section);
+    }
+  }
+  for (const child of report.subReports) {
+    const parentSection = getParentSection(child);
+    if (
+      getParentSubReport(child) === subReport ||
+      sameSubReportName(child.parentSub, subReport.name) ||
+      (parentSection !== undefined && subReport.sections.includes(parentSection))
+    )
+      setParent(report, child, (section) => !subReport.sections.includes(section));
+  }
+}
+
+/**
+ * BaseReport.UnlinkSection: a section is going to be deleted, and the subreport it prints becomes a
+ * main one, unless another section prints it.
+ */
+export function unlinkSection(report: Report, section: Section): void {
+  for (const child of report.subReports) {
+    if (getParentSection(child) === section || sameSubReportName(child.parentSec, section.name))
+      setParent(report, child, (other) => other !== section);
+  }
+}
+
+/** The name of the child subreport each section has, for relinkSubReports. */
+export function childSubReportNames(report: Report): Map<Section, string> {
+  const names = new Map<Section, string>();
+  for (const subReport of report.subReports) for (const section of subReport.sections) names.set(section, section.childSubReportName ?? "");
+  return names;
+}
+
+/**
+ * BaseReport.RelinkSubReports, after an undo or a redo, that change the names and create the
+ * subreports and the sections again: links each section to the subreport it prints and each child to
+ * its parent, with the objects that are in the report. `before` are the names before the operations:
+ * a section they did not change keeps its subreport, whose name may be another one now.
+ */
+export function relinkSubReports(report: Report, before: Map<Section, string>): void {
+  const children = new Set<SubReport>();
+  for (const subReport of report.subReports) {
+    for (const section of subReport.sections) {
+      const name = section.childSubReportName ?? "";
+      const last = childSubReports.get(section)?.subReport;
+      if (last) children.add(last);
+      const linked = linkedChild(section);
+      if (linked && report.subReports.includes(linked) && before.get(section) === name) {
+        if (!sameSubReportName(name, linked.name)) section.childSubReportName = csToUpper(linked.name);
+        setChildSubReport(section, linked);
+        continue;
+      }
+      const child = report.subReports.find((s) => sameSubReportName(name, s.name));
+      if (child) {
+        children.add(child);
+        setChildSubReport(section, child);
+      } else childSubReports.delete(section);
+    }
+  }
+  for (const child of report.subReports) {
+    const parent = getParentSubReport(child);
+    const parentSection = getParentSection(child);
+    const linked = parent !== undefined && parentSection !== undefined && report.subReports.includes(parent) && parent.sections.includes(parentSection);
+    if (linked && prints(parentSection, child)) continue;
+    // One with a parent in the report that no section printed, before nor now, is left as its file has it
+    const parentSub = child.parentSub ?? "";
+    const lost = parent !== undefined ? !linked : parentSub.length > 0 && !report.subReports.some((s) => sameSubReportName(parentSub, s.name));
+    if (lost || children.has(child)) setParent(report, child, () => true);
+  }
 }
 
 /**

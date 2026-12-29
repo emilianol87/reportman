@@ -376,6 +376,7 @@ namespace Reportman.Reporting.Design
                             report.UndoCue?.AddOperation(undoOperation, report);
                         }
 
+                        report.UnlinkSection(candidate);
                         report.DeleteComponent(candidate);
                         subReport.Sections.RemoveAt(index);
                     }
@@ -407,6 +408,7 @@ namespace Reportman.Reporting.Design
                 report.UndoCue?.AddOperation(undoOperation, report);
             }
 
+            report.UnlinkSection(section);
             report.DeleteComponent(section);
             subReport.Sections.RemoveAt(index);
         }
@@ -419,30 +421,7 @@ namespace Reportman.Reporting.Design
                 return;
             }
 
-            foreach (SubReport candidateSubReport in report.SubReports)
-            {
-                foreach (Section section in candidateSubReport.Sections)
-                {
-                    if (!string.Equals(section.ChildSubReportName, subReport.Name, StringComparison.Ordinal))
-                    {
-                        continue;
-                    }
-
-                    if (groupId != 0)
-                    {
-                        // Without the section's name undo can not find it ("Item not found")
-                        var undoOperation = new ChangeObjectOperation(OperationType.Modify, groupId)
-                        {
-                            ComponentName = section.Name,
-                            ComponentClass = section.ClassName
-                        };
-                        undoOperation.AddProperty("childSubreportName", PropertyType.String, section.ChildSubReportName, string.Empty);
-                        report.UndoCue?.AddOperation(undoOperation, report);
-                    }
-
-                    section.ChildSubReportName = string.Empty;
-                }
-            }
+            report.UnlinkSubReport(subReport, groupId);
 
             while (subReport.Sections.Count > 0)
             {

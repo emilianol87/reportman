@@ -2149,12 +2149,13 @@ namespace Reportman.Reporting
         /// <param name="sub">Subreport to delete.</param>
         public void DeleteSubReport(SubReport sub)
         {
+            UnlinkSubReport(sub, 0);
             SubReports.Remove(sub);
 
             // DeleteSection removes the section from the list: counting up skipped every other one
             while (sub.Sections.Count > 0)
                 sub.DeleteSection(sub.Sections[0]);
-            Components.Remove(sub.Name);
+            DeleteComponent(sub);
             sub.Dispose();
         }
         /// <summary>
@@ -3383,6 +3384,7 @@ end;
                     int index = subreport.Sections.IndexOf(section);
                     if (index >= 0)
                     {
+                        UnlinkSection(section);
                         DeleteComponent(section);
                         if (groupId != 0)
                         {
@@ -3433,6 +3435,7 @@ end;
                                 AddCommonSectionProperties(sec, op);
                                 UndoCue?.AddOperation(op, this);
                             }
+                            UnlinkSection(sec);
                             DeleteComponent(sec);
                             subreport.Sections.RemoveAt(idx);
                         }
@@ -3454,33 +3457,177 @@ end;
             }
         }
 
+        // The names of the subreports are compared without letter case: the reader leaves the name a section
+        // has of its child in upper case, and the one of the subreport as it is written
+        private static bool SameName(string name, string other)
+        {
+            return !string.IsNullOrEmpty(name) && string.Equals(name, other, StringComparison.OrdinalIgnoreCase);
+        }
+
+        private static bool Prints(Section section, SubReport child)
+        {
+            return (section.ChildSubReport == child) || SameName(section.ChildSubReportName, child.Name);
+        }
+
+        private SubReport FindSubReport(string name)
+        {
+            foreach (SubReport subreport in SubReports)
+            {
+                if (SameName(name, subreport.Name))
+                    return subreport;
+            }
+            return null;
+        }
+
+        // The parent of a child subreport: the section that prints it, of the ones that stay. Without any it is
+        // a main subreport
+        private void SetParent(SubReport child, Predicate<Section> stays)
+        {
+            foreach (SubReport subreport in SubReports)
+            {
+                foreach (Section section in subreport.Sections)
+                {
+                    if (stays(section) && Prints(section, child))
+                    {
+                        child.ParentSubReport = subreport;
+                        child.ParentSection = section;
+                        child.ParentSub = subreport.Name.ToUpper();
+                        child.ParentSec = section.Name.ToUpper();
+                        return;
+                    }
+                }
+            }
+            child.ParentSubReport = null;
+            child.ParentSection = null;
+            child.ParentSub = "";
+            child.ParentSec = "";
+        }
+
+        /// <summary>
+        /// Removes the links with a subreport that is going to be deleted: the sections that print it do not
+        /// print any subreport, and the ones it prints become main subreports (unless another section prints
+        /// them). A report saved with a link to a deleted subreport does not open.
+        /// </summary>
+        /// <param name="subreport">The subreport, still in the report.</param>
+        /// <param name="groupId">Undo group identifier, or zero to skip undo tracking.</param>
+        public void UnlinkSubReport(SubReport subreport, int groupId)
+        {
+            foreach (SubReport subrep in SubReports)
+            {
+                foreach (Section section in subrep.Sections)
+                {
+                    if (!Prints(section, subreport))
+                        continue;
+                    if (groupId != 0)
+                    {
+                        string name = section.ChildSubReportName.Length > 0 ? section.ChildSubReportName : subreport.Name.ToUpper();
+                        // Without the section's name undo can not find it ("Item not found")
+                        var operation = new ChangeObjectOperation(OperationType.Modify, groupId)
+                        {
+                            ComponentName = section.Name,
+                            ComponentClass = section.ClassName
+                        };
+                        operation.AddProperty("childSubreportName", PropertyType.String, name, "");
+                        UndoCue?.AddOperation(operation, this);
+                    }
+                    section.ChildSubReportName = "";
+                    section.ChildSubReport = null;
+                }
+            }
+            foreach (SubReport child in SubReports)
+            {
+                if ((child.ParentSubReport == subreport) || SameName(child.ParentSub, subreport.Name)
+                    || ((child.ParentSection != null) && subreport.Sections.Contains(child.ParentSection)))
+                    SetParent(child, section => !subreport.Sections.Contains(section));
+            }
+        }
+
+        /// <summary>
+        /// Removes the links with a section that is going to be deleted: the subreport it prints becomes a main one,
+        /// unless another section prints it.
+        /// </summary>
+        /// <param name="section">The section, still in its subreport.</param>
+        public void UnlinkSection(Section section)
+        {
+            foreach (SubReport child in SubReports)
+            {
+                if ((child.ParentSection == section) || SameName(child.ParentSec, section.Name))
+                    SetParent(child, other => other != section);
+            }
+        }
+
+        /// <summary>Removes a section with its items, and only that one, without undo tracking.</summary>
+        internal void RemoveSection(Section section)
+        {
+            SubReport subreport = GetParentSubReport(section);
+            DeleteComponents(section, 0);
+            UnlinkSection(section);
+            DeleteComponent(section);
+            subreport.Sections.Remove(section);
+        }
+
+        /// <summary>The name of the child subreport each section has, for <see cref="RelinkSubReports"/>.</summary>
+        internal Dictionary<Section, string> ChildSubReportNames()
+        {
+            var names = new Dictionary<Section, string>();
+            foreach (SubReport subreport in SubReports)
+            {
+                foreach (Section section in subreport.Sections)
+                    names[section] = section.ChildSubReportName;
+            }
+            return names;
+        }
+
+        /// <summary>
+        /// After an undo or a redo, that change the names and create the subreports and the sections again: links each
+        /// section to the subreport it prints and each child to its parent, with the objects that are in the report. A
+        /// section without a name prints none.
+        /// </summary>
+        /// <param name="before">The names before the operations (<see cref="ChildSubReportNames"/>): a section they
+        /// did not change keeps its subreport, whose name may be another one now.</param>
+        internal void RelinkSubReports(Dictionary<Section, string> before)
+        {
+            var children = new List<SubReport>();
+            foreach (SubReport subreport in SubReports)
+            {
+                foreach (Section section in subreport.Sections)
+                {
+                    SubReport child = section.ChildSubReport;
+                    if (child != null)
+                        children.Add(child);
+                    string name;
+                    if ((child != null) && SubReports.Contains(child) && before.TryGetValue(section, out name)
+                        && (name == section.ChildSubReportName))
+                    {
+                        if (!SameName(name, child.Name))
+                            section.ChildSubReportName = child.Name.ToUpper();
+                        continue;
+                    }
+                    section.ChildSubReport = FindSubReport(section.ChildSubReportName);
+                    if (section.ChildSubReport != null)
+                        children.Add(section.ChildSubReport);
+                }
+            }
+            foreach (SubReport child in SubReports)
+            {
+                bool linked = (child.ParentSubReport != null) && SubReports.Contains(child.ParentSubReport)
+                    && child.ParentSubReport.Sections.Contains(child.ParentSection);
+                if (linked && Prints(child.ParentSection, child))
+                    continue;
+                // One with a parent in the report that no section printed, before nor now, is left as its file has it
+                bool lost = child.ParentSubReport != null ? !linked : (child.ParentSub.Length > 0) && (FindSubReport(child.ParentSub) == null);
+                if (lost || children.Contains(child))
+                    SetParent(child, section => true);
+            }
+        }
+
         private void DeleteSubreport(SubReport subreport, int groupId)
         {
             int index = SubReports.IndexOf(subreport);
             if (index < 0)
                 return;
 
-            foreach (var subrep in SubReports)
-            {
-                foreach (var section in subrep.Sections)
-                {
-                    if (section.ChildSubReportName == subreport.Name)
-                    {
-                        if (groupId != 0)
-                        {
-                            // Without the section's name undo can not find it ("Item not found")
-                            var opName = new ChangeObjectOperation(OperationType.Modify, groupId)
-                            {
-                                ComponentName = section.Name,
-                                ComponentClass = section.ClassName
-                            };
-                            opName.AddProperty("childSubreportName", PropertyType.String, section.ChildSubReportName, "");
-                            UndoCue.AddOperation(opName, this);
-                        }
-                        section.ChildSubReportName = "";
-                    }
-                }
-            }
+            UnlinkSubReport(subreport, groupId);
 
             while (subreport.Sections.Count > 0)
             {
@@ -3576,10 +3723,10 @@ end;
         /// <param name="item">Report item to remove from the index.</param>
         public void DeleteComponent(ReportItem item)
         {
-            if (Components.ContainsKey(item.Name.ToUpper()))
-            {
-                Components.Remove(item.Name.ToUpper());
-            }
+            // By the item: the key is its name in upper case, or as it is written in a report read from its JSON
+            int index = Components.IndexOfValue(item);
+            if (index >= 0)
+                Components.RemoveAt(index);
         }
         private void AddDatabaseInfoProperties(DatabaseInfo item, ChangeObjectOperation op)
         {
@@ -3908,7 +4055,7 @@ end;
                         {
                             foreach (string key in Components.Keys)
                             {
-                                if (key.ToUpper() == sec.ChildSubReportName)
+                                if (SameName(key, sec.ChildSubReportName))
                                 {
                                     sec.ChildSubReport = Components[key] as SubReport;
                                 }

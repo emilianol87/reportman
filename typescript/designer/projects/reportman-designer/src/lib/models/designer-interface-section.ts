@@ -1,4 +1,5 @@
 import {
+  Report,
   Section,
   ReportItem,
   SkipType,
@@ -25,6 +26,16 @@ export class DesignerInterfaceSection extends DesignerInterfaceSize {
     if (nrepitem.size === 1) {
       this.FSection = nrepitem.values().next().value as Section;
     }
+  }
+
+  /** The child subreport as the inspector shows it: by the name of the subreport, as it is written. */
+  private childSubReportText(): string {
+    const name = this.section.childSubReportName;
+    if (!name) {
+      return "";
+    }
+    const child = Report.subreportByName(this.report, name);
+    return DesignUtils.getSubreportDisplayName(child?.name ?? name, this.translator, false);
   }
 
   public get section(): Section {
@@ -233,14 +244,7 @@ export class DesignerInterfaceSection extends DesignerInterfaceSize {
       ltypes.push(tr(961));
       lhints.push(ref);
       lcat.push(cat);
-      const newValSub = this.section.childSubReportName
-        ? DesignUtils.getSubreportDisplayName(
-            this.section.childSubReportName,
-            this.translator,
-            false
-          )
-        : "";
-      lvalues?.push(newValSub);
+      lvalues?.push(this.childSubReportText());
     }
 
     if (sectionType === SectionType.PageFooter) {
@@ -430,13 +434,7 @@ export class DesignerInterfaceSection extends DesignerInterfaceSize {
       case "syncWidth":
         return this.section.syncWidth;
       case "childSubReportName":
-        return this.section.childSubReportName
-          ? DesignUtils.getSubreportDisplayName(
-              this.section.childSubReportName,
-              this.translator,
-              false
-            )
-          : "";
+        return this.childSubReportText();
       case "backExpression":
         return this.section.backExpression;
       case "streamBase64":
@@ -525,18 +523,12 @@ export class DesignerInterfaceSection extends DesignerInterfaceSize {
         s.skipRelativeV = newvalue;
         return;
       case "childSubReportName": {
-        s.childSubReportName = "";
-        for (const subreport of this.report.subReports) {
-          const dispName = DesignUtils.getSubreportDisplayName(
-            subreport.name,
-            this.translator,
-            false
-          );
-          if (dispName == newvalue) {
-            s.childSubReportName = newvalue;
-            break;
-          }
-        }
+        // The list shows the names for a person («SubInforme1»): the section keeps the one of the
+        // subreport, in upper case as the reader leaves it
+        const child = this.report.subReports.find(
+          (subreport) => DesignUtils.getSubreportDisplayName(subreport.name, this.translator, false) === newvalue
+        );
+        s.childSubReportName = child?.name.toUpperCase() ?? "";
         return;
       }
       case "externalFilename":

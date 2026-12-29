@@ -83,10 +83,10 @@ const TEXT_ROTATIONS = [
 /** The angles of the «Custom angle» submenu. */
 const CUSTOM_ANGLES = [90, 75, 60, 45, 30, 15, 0, -15, -30, -45, -60, -75, -90];
 /**
- * Properties the inspector shows converted (degrees, an index): the undo history must keep what the
+ * Properties the inspector shows converted (degrees, an index, a name): the undo history must keep what the
  * report holds, which the item has once it is set, not what the inspector showed.
  */
-const CONVERTED_PROPERTIES = ["fontRotation", "rotation", "eccLevel"];
+const CONVERTED_PROPERTIES = ["fontRotation", "rotation", "eccLevel", "childSubReportName"];
 
 @Component({
   selector: "object-inspector",

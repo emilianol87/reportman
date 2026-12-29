@@ -15,6 +15,7 @@ import { PrintPosItem } from "./print-pos-item.js";
 import { PrintItemText } from "./print-item-text.js";
 import { ArrayUtil } from "./array-util.js";
 import { EmbeddedFile } from "./embedded-file.js";
+import { sameSubReportName, unlinkSection, unlinkSubReport } from "../xml/report-links.js";
 import {
   AutoScaleType,
   CopyClass,
@@ -201,9 +202,10 @@ export class Report extends ReportItem {
     }
     reportItem.name = prefix;
   }
+  /** Without letter case: a section has the name of its child in upper case, as the reader leaves it. */
   public static subreportByName(report: Report, subReportName: string): SubReport | undefined {
     for (const subreport of report.subReports) {
-      if (subreport.name == subReportName) {
+      if (sameSubReportName(subreport.name, subReportName)) {
         return subreport;
       }
     }
@@ -745,6 +747,14 @@ export class Report extends ReportItem {
     op.oldItemIndex = oldIndex;
     this.undoCue?.addOperation(op, this);
   }
+  /** Removes a section with its items, and only that one, without undo tracking (the redo of its removal). */
+  public removeSection(section: Section) {
+    const subreport = this.getParentSubReport(section);
+    this.deleteComponents(section, 0);
+    unlinkSection(this, section);
+    this.deleteComponent(section);
+    subreport.sections.splice(subreport.sections.indexOf(section), 1);
+  }
   private deleteSection(section: Section, groupId: number) {
     const subreport = this.getParentSubReport(section);
     if (!subreport) {
@@ -758,6 +768,7 @@ export class Report extends ReportItem {
           this.deleteComponents(section, groupId);
           const index = subreport.sections.indexOf(section);
           if (index >= 0) {
+            unlinkSection(this, section);
             this.deleteComponent(section);
             if (groupId) {
               const op = new ChangeObjectOperation(OperationType.Remove, groupId);
@@ -799,6 +810,7 @@ export class Report extends ReportItem {
                 this.addCommonSectionProperties(sec, op);
                 this.undoCue?.addOperation(op, this);
               }
+              unlinkSection(this, sec);
               this.deleteComponent(sec);
               subreport.sections.splice(index, 1);
             }
@@ -821,26 +833,16 @@ export class Report extends ReportItem {
     if (index < 0) {
       return;
     }
-    // Delete references a schildsubreport
-    for (const subrep of this.subReports) {
-      for (const section of subrep.sections) {
-        if (section.childSubReportName == subreport.name) {
-          if (groupId) {
-            const opName = new ChangeObjectOperation(OperationType.Modify, groupId);
-            opName.componentClass = section.className;
-            opName.componentName = section.name;
-            opName.addProperty(
-              "childSubreportName",
-              PropertyType.String,
-              section.childSubReportName,
-              ""
-            );
-            this.undoCue!.addOperation(opName, this);
-          }
-          section.childSubReportName = "";
-        }
+    // Delete references as childsubreport, and the ones of its own children
+    unlinkSubReport(this, subreport, (section) => {
+      if (groupId) {
+        const opName = new ChangeObjectOperation(OperationType.Modify, groupId);
+        opName.componentClass = section.className;
+        opName.componentName = section.name;
+        opName.addProperty("childSubreportName", PropertyType.String, section.childSubReportName, "");
+        this.undoCue!.addOperation(opName, this);
       }
-    }
+    });
     while (subreport.sections.length > 0) {
       this.deleteSection(subreport.sections[0], groupId);
     }

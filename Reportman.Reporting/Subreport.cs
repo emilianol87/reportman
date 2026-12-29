@@ -574,14 +574,16 @@ namespace Reportman.Reporting
         /// <returns></returns>
         public void DeleteSection(Section sec)
         {
+            Report.UnlinkSection(sec);
             Sections.Remove(sec);
 
             foreach (PrintItem pritem in sec.Components)
             {
+                Report.DeleteComponent(pritem);
                 pritem.Dispose();
             }
             sec.Components.Clear();
-            Report.Components.Remove(sec.Name);
+            Report.DeleteComponent(sec);
             sec.Dispose();
         }
         /// <summary>
