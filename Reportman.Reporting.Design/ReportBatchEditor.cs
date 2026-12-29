@@ -1140,6 +1140,12 @@ namespace Reportman.Reporting.Design
                 ParentName = operation.ParentName,
                 OldItemIndex = ResolveCurrentIndex(report, target)
             };
+            if (target is Section added)
+            {
+                // The size it takes from its subreport: a redo creates the section with the one of a new section
+                undoOperation.AddProperty("width", PropertyType.Integer, null, added.Width);
+                undoOperation.AddProperty("height", PropertyType.Integer, null, added.Height);
+            }
 
             ApplyProperties(target, operation.Properties, undoOperation, recordUndo: true);
             SynchronizeGroupSectionChangeExpression(report, target as Section, operation.Properties, undoOperation, groupId);
@@ -1754,6 +1760,7 @@ namespace Reportman.Reporting.Design
             operation.AddProperty("externalField", PropertyType.String, null, section.ExternalField);
             operation.AddProperty("externalSearchField", PropertyType.String, null, section.ExternalSearchField);
             operation.AddProperty("externalSearchValue", PropertyType.String, null, section.ExternalSearchValue);
+            operation.AddProperty("syncWidth", PropertyType.Boolean, null, section.SyncWidth);
         }
 
         private static void ApplyProperties(ReportItem target, IList<ReportBatchProperty> properties, ChangeObjectOperation undoOperation, bool recordUndo)

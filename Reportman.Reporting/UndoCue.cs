@@ -574,9 +574,10 @@ namespace Reportman.Reporting
                         var oldName = isUndo ? operation.OldParentName : operation.ComponentName;
                         var newName = isUndo ? operation.ComponentName : operation.OldParentName;
                         var compo = GetComponentByName(newName, report);
+                        // The keys are in upper case: with the name as it is written the old key stayed
+                        report.DeleteComponent(compo);
                         compo.Name = oldName;
-                        report.Components.Remove(newName);
-                        report.Components[oldName] = compo;
+                        report.Components[oldName.ToUpper()] = compo;
                     }
                     return;
 
@@ -699,7 +700,7 @@ namespace Reportman.Reporting
                             {
                                 parentSection.Components.RemoveAt(idx);
                                 operation.OldItemIndex = idx;
-                                report.Components.Remove(componentToRemove.Name);
+                                report.DeleteComponent(componentToRemove);
                                 return;
                             }
                         }
@@ -717,7 +718,7 @@ namespace Reportman.Reporting
                                     {
                                         parentSubreport.Sections.RemoveAt(i);
                                         operation.OldItemIndex = i;
-                                        report.Components.Remove(targetReportItem.Name);
+                                        report.DeleteComponent(targetReportItem);
                                         return;
                                     }
                                 }
@@ -730,7 +731,7 @@ namespace Reportman.Reporting
                                     {
                                         report.SubReports.RemoveAt(i);
                                         operation.OldItemIndex = i;
-                                        report.Components.Remove(targetReportItem.Name);
+                                        report.DeleteComponent(targetReportItem);
                                         return;
                                     }
                                 }
@@ -743,7 +744,7 @@ namespace Reportman.Reporting
                                     {
                                         report.DataInfo.RemoveAt(i);
                                         operation.OldItemIndex = i;
-                                        report.Components.Remove(targetReportItem.Name);
+                                        report.DeleteComponent(targetReportItem);
                                         return;
                                     }
                                 }
@@ -756,7 +757,7 @@ namespace Reportman.Reporting
                                     {
                                         report.DatabaseInfo.RemoveAt(i);
                                         operation.OldItemIndex = i;
-                                        report.Components.Remove(targetReportItem.Name);
+                                        report.DeleteComponent(targetReportItem);
                                         return;
                                     }
                                 }
@@ -768,7 +769,7 @@ namespace Reportman.Reporting
                                     if (report.Params[i].Name == targetReportItem.Name)
                                     {
                                         report.Params.RemoveAt(i);
-                                        report.Components.Remove(targetReportItem.Name);
+                                        report.DeleteComponent(targetReportItem);
                                         return;
                                     }
                                 }
@@ -784,13 +785,14 @@ namespace Reportman.Reporting
                     created = target;
                     target.Report = report;
                     target.Name = operation.ComponentName;
-                    report.Components[target.Name] = target;
+                    report.Components[target.Name.ToUpper()] = target;
                     if (parentSection != null)
                     {
                         var targetPrintPosItem = target as PrintPosItem;
                         if (targetPrintPosItem == null)
                             throw new InvalidOperationException("UndoCue: " + operation.ComponentClass +
                                 " can not be placed in section " + operation.ParentName);
+                        targetPrintPosItem.Section = parentSection;
                         parentSection.Components.Insert(ResolveInsertIndex(operation.OldItemIndex, parentSection.Components.Count), targetPrintPosItem);
                     }
                     else
@@ -801,6 +803,7 @@ namespace Reportman.Reporting
                             if (targetSection == null)
                                 throw new InvalidOperationException("UndoCue: " + operation.ComponentClass +
                                     " can not be placed in subreport " + operation.ParentName);
+                            targetSection.SubReport = parentSubreport;
                             parentSubreport.Sections.Insert(ResolveInsertIndex(operation.OldItemIndex, parentSubreport.Sections.Count), targetSection);
                         }
                         else

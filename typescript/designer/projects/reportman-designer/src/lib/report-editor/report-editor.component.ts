@@ -2361,11 +2361,36 @@ export class ReportEditorComponent implements OnInit, OnChanges, OnDestroy {
 
     // We create a new one
     this.afterUndoDoTimer = setTimeout(() => {
+      this.refreshSelectedItem();
       this.objectInspector?.loadObject();
       this.refreshSubReport();
     }, 200);
   }
+  /**
+   * What is selected is in the report: a deletion, an undo or a redo can remove it (nothing is selected then) or
+   * create it again (the new one, with the same name). The subreport on the canvas, the same way, or the first one:
+   * the canvas is drawn again by refreshSubReport.
+   */
+  private refreshSelectedItem() {
+    const report = this.report;
+    const editor = this.reportDesign.subreportEditor;
+    if (!report || !editor?.subReport) {
+      return;
+    }
+    editor.subReport = report.currentItem(editor.subReport) ?? report.subReports[0];
+    const selected = this.canvasService.selectedItem;
+    if (!selected || selected === report) {
+      return;
+    }
+    const current = report.currentItem(selected);
+    if (!current) {
+      this.canvasService.clearSelection();
+    } else if (current !== selected) {
+      this.canvasService.selectItem(current);
+    }
+  }
   public refreshSubReport() {
+    this.refreshSelectedItem();
     // We keep the previous selection
     const activeObjects = this.canvas.getActiveObjects() ?? [];
     const activeNames: string[] = [];

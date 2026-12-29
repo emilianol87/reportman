@@ -15,7 +15,7 @@ import { PrintPosItem } from "./print-pos-item.js";
 import { PrintItemText } from "./print-item-text.js";
 import { ArrayUtil } from "./array-util.js";
 import { EmbeddedFile } from "./embedded-file.js";
-import { sameSubReportName, unlinkSection, unlinkSubReport } from "../xml/report-links.js";
+import { sameSubReportName, sectionsOfChild, setChildSubReport, unlinkSection, unlinkSubReport } from "../xml/report-links.js";
 import {
   AutoScaleType,
   CopyClass,
@@ -322,7 +322,10 @@ export class Report extends ReportItem {
   }
   private addPrintItemTextProperties(item: PrintItemText, op: ChangeObjectOperation) {
     op.addProperty("alignment", PropertyType.Integer, undefined, item.alignment);
+    op.addProperty("vAlignment", PropertyType.Integer, undefined, item.vAlignment);
     op.addProperty("rightToLeft", PropertyType.Boolean, undefined, item.rightToLeft);
+    // After rightToLeft, as the engine: every language and BidiFull, that rightToLeft can not express
+    op.addProperty("bidiModes", PropertyType.StringArray, undefined, [...(item.bidiModes ?? [])]);
     op.addProperty("backColor", PropertyType.Integer, undefined, item.backColor);
     op.addProperty("cutText", PropertyType.Boolean, undefined, item.cutText);
     op.addProperty("fontColor", PropertyType.Integer, undefined, item.fontColor);
@@ -352,6 +355,14 @@ export class Report extends ReportItem {
     op.addProperty("groupName", PropertyType.String, undefined, item.groupName);
     op.addProperty("identifier", PropertyType.String, undefined, item.identifier);
     op.addProperty("printOnlyOne", PropertyType.Boolean, undefined, item.printOnlyOne);
+    op.addProperty("autoExpand", PropertyType.Boolean, undefined, item.autoExpand);
+    op.addProperty("autoContract", PropertyType.Boolean, undefined, item.autoContract);
+    op.addProperty("exportExpression", PropertyType.String, undefined, item.exportExpression);
+    op.addProperty("exportDisplayFormat", PropertyType.String, undefined, item.exportDisplayFormat);
+    op.addProperty("exportLine", PropertyType.Integer, undefined, item.exportLine);
+    op.addProperty("exportPosition", PropertyType.Integer, undefined, item.exportPosition);
+    op.addProperty("exportSize", PropertyType.Integer, undefined, item.exportSize);
+    op.addProperty("exportDoNewLine", PropertyType.Boolean, undefined, item.exportDoNewLine);
   }
   private addLabelProperties(item: LabelItem, op: ChangeObjectOperation) {
     // Copia: guardar la referencia viva haría que ediciones posteriores
@@ -427,6 +438,8 @@ export class Report extends ReportItem {
     op.addProperty("view3d", PropertyType.Boolean, undefined, item.view3d);
     op.addProperty("view3dWalls", PropertyType.Boolean, undefined, item.view3dWalls);
     op.addProperty("zoom", PropertyType.Integer, undefined, item.zoom);
+    // The only series data saved with the report
+    op.addProperty("seriesColorsText", PropertyType.String, undefined, item.seriesColorsText);
   }
   private addBarcodeProperties(item: BarcodeItem, op: ChangeObjectOperation) {
     op.addProperty("bColor", PropertyType.Integer, undefined, item.bColor);
@@ -434,13 +447,15 @@ export class Report extends ReportItem {
     op.addProperty("checksum", PropertyType.Boolean, undefined, item.checksum);
     op.addProperty("eccLevel", PropertyType.Integer, undefined, item.eccLevel);
     op.addProperty("expression", PropertyType.String, undefined, item.expression);
-    op.addProperty("expression", PropertyType.String, undefined, item.expression);
     op.addProperty("modul", PropertyType.Integer, undefined, item.modul);
     op.addProperty("numColumns", PropertyType.Integer, undefined, item.numColumns);
     op.addProperty("numRows", PropertyType.Integer, undefined, item.numRows);
     op.addProperty("ratio", PropertyType.Number, undefined, item.ratio);
     op.addProperty("truncated", PropertyType.Boolean, undefined, item.truncated);
-    op.addProperty("truncated", PropertyType.Boolean, undefined, item.truncated);
+    op.addProperty("displayFormat", PropertyType.String, undefined, item.displayFormat);
+    op.addProperty("rotation", PropertyType.Integer, undefined, item.rotation);
+    op.addProperty("backColor", PropertyType.Integer, undefined, item.backColor);
+    op.addProperty("transparent", PropertyType.Boolean, undefined, item.transparent);
   }
   public deleteComponentPrintPosItem(
     section: Section,
@@ -453,7 +468,8 @@ export class Report extends ReportItem {
       op.parentName = section.name;
       op.componentClass = compo.className;
       op.componentName = compo.name;
-      op.oldItemIndex = 0;
+      // The real index: undo inserts the component back at its position (z-order)
+      op.oldItemIndex = index;
       this.addComponentProperties(compo, op);
       this.undoCue?.addOperation(op, this);
     }
@@ -789,12 +805,13 @@ export class Report extends ReportItem {
           const groupName = section.groupName;
           const secToDelete: Section[] = [];
           for (const sec of subreport.sections) {
-            this.deleteComponents(sec, groupId);
             if (
               sec.groupName == groupName &&
               (sec.sectionType == SectionType.GroupFooter ||
                 sec.sectionType == SectionType.GroupHeader)
             ) {
+              // Only the items of its own sections: the other ones of the subreport stay
+              this.deleteComponents(sec, groupId);
               secToDelete.push(sec);
             }
           }
@@ -827,6 +844,7 @@ export class Report extends ReportItem {
       undefined,
       subreport.printOnlyIfDataAvailable
     );
+    op.addProperty("reOpenOnPrint", PropertyType.Boolean, undefined, subreport.reOpenOnPrint);
   }
   private deleteSubreport(subreport: SubReport, groupId: number) {
     const index = this.subReports.indexOf(subreport);
@@ -858,6 +876,51 @@ export class Report extends ReportItem {
     this.deleteComponent(subreport);
     this.subReports.splice(index, 1);
   }
+  /**
+   * Renames a subreport, and in the same undo group the name of it the sections that print it have (in upper case, as
+   * the reader leaves it): without it they would print no subreport once saved.
+   */
+  public renameSubReport(subreport: SubReport, name: string, groupId: number) {
+    const oldName = subreport.name;
+    const sections = sectionsOfChild(this, subreport);
+    const op = new ChangeObjectOperation(OperationType.Rename, groupId);
+    op.componentClass = subreport.className;
+    op.componentName = name;
+    op.oldParentName = oldName;
+    this.undoCue?.addOperation(op, this);
+    this.deleteComponent(subreport);
+    subreport.name = name;
+    this.components.set(name.toUpperCase(), subreport);
+    for (const section of sections) {
+      const opName = new ChangeObjectOperation(OperationType.Modify, groupId);
+      opName.componentClass = section.className;
+      opName.componentName = section.name;
+      opName.addProperty("childSubreportName", PropertyType.String, section.childSubReportName, name.toUpperCase());
+      this.undoCue?.addOperation(opName, this);
+      section.childSubReportName = name.toUpperCase();
+      setChildSubReport(section, subreport);
+    }
+    for (const child of this.subReports) {
+      if (sameSubReportName(child.parentSub, oldName)) child.parentSub = name.toUpperCase();
+    }
+  }
+  /**
+   * The item that is in the report for one that was in it: the same one or, after an undo or a redo, that create the
+   * items again, the one with its name. Undefined when it was deleted.
+   */
+  public currentItem<T extends ReportItem>(item: T): T | undefined {
+    let current: ReportItem | undefined = undefined;
+    const lists: ReportItem[][] = [this.databaseInfo, this.dataInfo, this.params ?? [], this.subReports];
+    for (const subreport of this.subReports) {
+      lists.push(subreport.sections);
+      for (const section of subreport.sections) lists.push(section.components);
+    }
+    for (const other of lists.flat()) {
+      if (other === item) return item;
+      if (other.className === item.className && other.name.toUpperCase() === item.name.toUpperCase()) current = other;
+    }
+    return current as T | undefined;
+  }
   public getComponentByName(name: string): ReportItem | Report {
     if (name == "REPORT") {
       return this;
@@ -875,10 +938,10 @@ export class Report extends ReportItem {
     op.addProperty("alignBottom", PropertyType.Boolean, undefined, sec.alignBottom);
     op.addProperty("autoContract", PropertyType.Boolean, undefined, sec.autoContract);
     op.addProperty("autoExpand", PropertyType.Boolean, undefined, sec.autoExpand);
-    op.addProperty("autoExpand", PropertyType.Boolean, undefined, sec.autoExpand);
     op.addProperty("backExpression", PropertyType.String, undefined, sec.backExpression);
     op.addProperty("backStyle", PropertyType.Integer, undefined, sec.backStyle);
     op.addProperty("beginPageExpression", PropertyType.String, undefined, sec.beginPageExpression);
+    op.addProperty("beginPage", PropertyType.Boolean, undefined, sec.beginPage);
     op.addProperty("childSubreportName", PropertyType.String, undefined, sec.childSubReportName);
     op.addProperty("doAfterPrint", PropertyType.String, undefined, sec.doAfterPrint);
     op.addProperty("doBeforePrint", PropertyType.String, undefined, sec.doBeforePrint);
@@ -891,7 +954,6 @@ export class Report extends ReportItem {
     op.addProperty("horzDesp", PropertyType.Boolean, undefined, sec.horzDesp);
     op.addProperty("iniNumPage", PropertyType.Boolean, undefined, sec.iniNumPage);
     op.addProperty("pageRepeat", PropertyType.Boolean, undefined, sec.pageRepeat);
-    op.addProperty("printCondition", PropertyType.String, undefined, sec.printCondition);
     op.addProperty("sectionType", PropertyType.Integer, undefined, sec.sectionType);
     op.addProperty("sharedImage", PropertyType.Integer, undefined, sec.sharedImage);
     op.addProperty("skipExpreH", PropertyType.String, undefined, sec.skipExpreH);
@@ -908,6 +970,13 @@ export class Report extends ReportItem {
     op.addProperty("groupName", PropertyType.String, undefined, sec.groupName);
     op.addProperty("changeExpression", PropertyType.String, undefined, sec.changeExpression);
     op.addProperty("changeBool", PropertyType.Boolean, undefined, sec.changeBool);
+    op.addProperty("externalFilename", PropertyType.String, undefined, sec.externalFilename);
+    op.addProperty("externalConnection", PropertyType.String, undefined, sec.externalConnection);
+    op.addProperty("externalTable", PropertyType.String, undefined, sec.externalTable);
+    op.addProperty("externalField", PropertyType.String, undefined, sec.externalField);
+    op.addProperty("externalSearchField", PropertyType.String, undefined, sec.externalSearchField);
+    op.addProperty("externalSearchValue", PropertyType.String, undefined, sec.externalSearchValue);
+    op.addProperty("syncWidth", PropertyType.Boolean, undefined, sec.syncWidth);
   }
   public addParam(item: Param, groupId: number) {
     const op = new ChangeObjectOperation(OperationType.Add, groupId);
@@ -1056,24 +1125,11 @@ export class Report extends ReportItem {
                 this.deleteDataInfo(dinfo, groupId);
               }
             }
-            // Delete related params
-            let i = 0;
-            while (i < this.params.length) {
-              const param = this.params[i];
-              if (param.datasets) {
-                const idxDataset = param.datasets.indexOf(alias);
-                if (idxDataset >= 0) {
-                  param.datasets.splice(idxDataset, 1);
-                  if (param.datasets.length == 0) {
-                    this.params.splice(i, 1);
-                  } else {
-                    i++;
-                  }
-                } else {
-                  i++;
-                }
-              } else {
-                i++;
+            // Delete related params: the ones that still name a dataset the report does not have
+            for (const param of this.params.filter((candidate) => candidate.datasets?.includes(alias))) {
+              this.removeParamDataset(param, alias, groupId);
+              if (param.datasets.length == 0) {
+                this.deleteParam(param, groupId);
               }
             }
           }
@@ -1113,6 +1169,10 @@ export class Report extends ReportItem {
     op.addProperty("openOnStart", PropertyType.Boolean, undefined, item.openOnStart);
     op.addProperty("parallelUnion", PropertyType.Boolean, undefined, item.parallelUnion);
     op.addProperty("sql", PropertyType.String, undefined, item.sql);
+    op.addProperty("sqlExplanation", PropertyType.String, undefined, item.sqlExplanation);
+    op.addProperty("sqlExplanationError", PropertyType.String, undefined, item.sqlExplanationError);
+    op.addProperty("hubSchemaId", PropertyType.Integer, undefined, item.hubSchemaId);
+    op.addProperty("schemaName", PropertyType.String, undefined, item.schemaName);
   }
   private addDatabaseInfoProperties(item: DatabaseInfo, op: ChangeObjectOperation) {
     op.addProperty("alias", PropertyType.String, undefined, item.alias);
@@ -1125,27 +1185,46 @@ export class Report extends ReportItem {
     op.addProperty("reportSearchField", PropertyType.String, undefined, item.reportSearchField);
     op.addProperty("reportTable", PropertyType.String, undefined, item.reportTable);
     op.addProperty("transIsolation", PropertyType.Integer, undefined, item.transIsolation);
+    op.addProperty("configFile", PropertyType.String, undefined, item.configFile);
+    op.addProperty("loadParams", PropertyType.Boolean, undefined, item.loadParams);
   }
   private addParamProperties(item: Param, op: ChangeObjectOperation) {
+    // Copies: later edits of the parameter must not change this history
+    const copy = (list: string[] | undefined) => (list ? [...list] : list);
     op.addProperty("alias", PropertyType.String, undefined, item.alias);
     op.addProperty("allowNulls", PropertyType.String, undefined, item.allowNulls);
-    op.addProperty("datasets", PropertyType.StringArray, undefined, item.datasets);
-    op.addProperty("descriptions", PropertyType.StringArray, undefined, item.descriptions);
-    op.addProperty("errorMessages", PropertyType.StringArray, undefined, item.errorMessages);
-    op.addProperty("hints", PropertyType.StringArray, undefined, item.hints);
+    op.addProperty("datasets", PropertyType.StringArray, undefined, copy(item.datasets));
+    op.addProperty("descriptions", PropertyType.StringArray, undefined, copy(item.descriptions));
+    op.addProperty("errorMessages", PropertyType.StringArray, undefined, copy(item.errorMessages));
+    op.addProperty("hints", PropertyType.StringArray, undefined, copy(item.hints));
     op.addProperty("isReadOnly", PropertyType.Boolean, undefined, item.isReadOnly);
-    op.addProperty("items", PropertyType.StringArray, undefined, item.items);
+    op.addProperty("items", PropertyType.StringArray, undefined, copy(item.items));
     op.addProperty("lookupDataset", PropertyType.String, undefined, item.lookupDataset);
     op.addProperty("neverVisible", PropertyType.Boolean, undefined, item.neverVisible);
     op.addProperty("paramType", PropertyType.Integer, undefined, item.paramType);
     op.addProperty("search", PropertyType.String, undefined, item.search);
     op.addProperty("searchDataset", PropertyType.String, undefined, item.searchDataset);
     op.addProperty("searchParam", PropertyType.String, undefined, item.searchParam);
-    op.addProperty("selected", PropertyType.StringArray, undefined, item.selected);
+    op.addProperty("selected", PropertyType.StringArray, undefined, copy(item.selected));
     op.addProperty("validation", PropertyType.String, undefined, item.validation);
     op.addProperty("value", PropertyType.Variant, undefined, item.value);
-    op.addProperty("values", PropertyType.StringArray, undefined, item.values);
+    op.addProperty("values", PropertyType.StringArray, undefined, copy(item.values));
     op.addProperty("visible", PropertyType.Boolean, undefined, item.visible);
+  }
+  private removeParamDataset(param: Param, alias: string, groupId: number) {
+    const index = param.datasets.indexOf(alias);
+    if (index < 0) {
+      return;
+    }
+    const oldValue = param.datasets.slice();
+    param.datasets.splice(index, 1);
+    if (groupId) {
+      const opParam = new ChangeObjectOperation(OperationType.Modify, groupId);
+      opParam.componentClass = param.className;
+      opParam.componentName = param.name;
+      opParam.addProperty("datasets", PropertyType.StringArray, oldValue, param.datasets.slice());
+      this.undoCue?.addOperation(opParam, this);
+    }
   }
   private deleteDataInfo(dataInfo: DataInfo, groupId: number) {
     const index = this.dataInfo.indexOf(dataInfo);
@@ -1179,23 +1258,7 @@ export class Report extends ReportItem {
         }
       }
       for (const param of this.params) {
-        const index = param.datasets.indexOf(alias);
-        if (index >= 0) {
-          const oldValue = param.datasets.slice();
-          param.datasets.splice(index, 1);
-          if (groupId) {
-            const opParam = new ChangeObjectOperation(OperationType.Modify, groupId);
-            opParam.componentClass = param.className;
-            opParam.componentName = param.name;
-            opParam.addProperty(
-              "datasets",
-              PropertyType.StringArray,
-              oldValue,
-              param.datasets.slice()
-            );
-            this.undoCue?.addOperation(opParam, this);
-          }
-        }
+        this.removeParamDataset(param, alias, groupId);
       }
     }
     if (groupId) {

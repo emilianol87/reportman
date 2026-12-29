@@ -29,8 +29,6 @@ import {
   PrintPosItem,
   ReadReportRequest,
   ReadReportOperation,
-  ChangeObjectOperation,
-  OperationType,
   VariantType,
 } from "@reportman/lib";
 import { TranslationService } from "../services/translator.service";
@@ -486,6 +484,12 @@ export class ReportStructureTreeComponent implements OnDestroy, OnChanges {
             });
           }
           break;
+        case "TRPPARAM":
+        case "TRPDATAINFOITEM":
+        case "TRPDATABASEINFOITEM":
+          // Selected again by the editor, when an undo or a redo created it again
+          this.selectedItem = item;
+          break;
       }
       if (subrep) {
         const currentSubreport = this.reportEditor.reportDesign.subreportEditor?.subReport;
@@ -910,18 +914,8 @@ export class ReportStructureTreeComponent implements OnDestroy, OnChanges {
     if (compo !== undefined) {
       throw new Error("Duplicate name");
     }
-    const oldName = this.editingSubreportName.name;
-    this.report.components.delete(this.editingSubreportName.name);
-    this.report.components.set(newName.toUpperCase(), this.editingSubreportName);
-    this.editingSubreportName.name = newName;
+    this.report.renameSubReport(this.editingSubreportName, newName, this.report.undoCue.getGroupId());
     this.cancelEditSubreportName();
-    const changeOp = new ChangeObjectOperation(
-      OperationType.Rename,
-      this.report.undoCue.getGroupId()
-    );
-    changeOp.componentName = newName;
-    changeOp.oldParentName = oldName;
-    this.report.undoCue.addOperation(changeOp, this.report);
   }
   protected cancelEditSubreportName() {
     this.editingSubreportName = undefined;

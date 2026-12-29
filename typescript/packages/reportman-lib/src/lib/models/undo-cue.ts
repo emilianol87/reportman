@@ -9,7 +9,7 @@ import { DatabaseInfo } from "./database-info.js";
 import { ArrayUtil } from "./array-util.js";
 import { Fecha } from "../../util/fecha.js";
 import { Variant, VariantType } from "./variant.js";
-import { childSubReportNames, relinkSubReports } from "../xml/report-links.js";
+import { childSubReportNames, relinkSubReports, setSectionSubReport } from "../xml/report-links.js";
 
 export class UndoCue {
   public groupId = 0;
@@ -197,6 +197,7 @@ export class UndoCue {
               if (!parentSub) {
                 throw new Error("Parent section name not found: " + operation.parentName);
               }
+              setSectionSubReport(target as Section, parentSub);
               parentSub.sections.splice(operation.oldItemIndex!, 0, target as Section);
             }
           } else {

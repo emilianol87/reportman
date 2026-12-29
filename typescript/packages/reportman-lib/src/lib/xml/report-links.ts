@@ -107,6 +107,11 @@ function prints(section: Section, child: SubReport): boolean {
   return linkedChild(section) === child || sameSubReportName(section.childSubReportName, child.name);
 }
 
+/** The sections that print a subreport. */
+export function sectionsOfChild(report: Report, child: SubReport): Section[] {
+  return report.subReports.flatMap((subReport) => subReport.sections.filter((section) => prints(section, child)));
+}
+
 /**
  * BaseReport.SetParent: the parent of a child subreport is the section that prints it, of the ones
  * that stay. Without any it is a main subreport.

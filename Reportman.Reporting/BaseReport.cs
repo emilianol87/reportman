@@ -3949,6 +3949,7 @@ end;
             op.AddProperty("externalField", PropertyType.String, null, sec.ExternalField);
             op.AddProperty("externalSearchField", PropertyType.String, null, sec.ExternalSearchField);
             op.AddProperty("externalSearchValue", PropertyType.String, null, sec.ExternalSearchValue);
+            op.AddProperty("syncWidth", PropertyType.Boolean, null, sec.SyncWidth);
         }
 
         private void AddPrintPosItemProperties(PrintPosItem item, ChangeObjectOperation op)
