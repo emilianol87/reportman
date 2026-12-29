@@ -4508,6 +4508,21 @@ namespace Reportman.Drawing
             }
         }
         /// <summary>
+        /// Leaves the document that was begun, a run that was cancelled: its file is closed and deleted, a part of a PDF
+        /// is of no use.
+        /// </summary>
+        public void AbortDoc()
+        {
+            Stream main = FMainPDF;
+            FMainPDF = null;
+            FPrinting = false;
+            if (main == null)
+                return;
+            main.Dispose();
+            if (FileName.Length > 0)
+                File.Delete(FileName);
+        }
+        /// <summary>
         /// Starts document generation: opens the output stream, writes the PDF header and initializes page state.
         /// </summary>
         public void BeginDoc()

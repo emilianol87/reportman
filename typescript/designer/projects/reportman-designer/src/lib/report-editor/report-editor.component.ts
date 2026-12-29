@@ -74,6 +74,7 @@ import { NavegacionService } from "../shell/app-services";
 import { NgxReportmanLibService } from "../services/ngx-reportman-lib.service";
 import { SharedModule } from "../shell/shared.module";
 import { OpcionMenu } from "../shell/opcion-menu";
+import { RunProgressModal } from "../shell/run-progress.modal";
 import { TipoConfirmacion } from "../shell/tipo-confirmacion";
 import { Subscription } from "rxjs";
 import { CacheService } from "../shell/app-services";
@@ -186,6 +187,8 @@ export class ReportEditorComponent implements OnInit, OnChanges, OnDestroy {
    * went away before it could be read, and the text could not be copied to the copilot.
    */
   public readonly runError = signal<{ message: string; component?: string; property?: string } | null>(null);
+  /** The preview being calculated, with its window; the editor waits under it. */
+  private currentRun?: RunProgressModal;
   /** While the AI rewrites the document the canvas, tree and inspector are shielded; the dock stays live. */
   public readonly aiBusy = signal(false);
   public readonly aiBusyText = signal("");
@@ -455,6 +458,8 @@ export class ReportEditorComponent implements OnInit, OnChanges, OnDestroy {
     } else {
       if (changes["reportName"]) {
         this.currentReportName = changes["reportName"].currentValue;
+        // The preview on its way was of the other report
+        this.currentRun?.cancel();
       }
     }
   }
@@ -469,6 +474,7 @@ export class ReportEditorComponent implements OnInit, OnChanges, OnDestroy {
     // console.log('Loaded fonts:', document.fonts);
   };
   public async ngOnDestroy() {
+    this.currentRun?.cancel();
     this.subNavZoom?.unsubscribe();
     this.canvasSubscription.unsubscribe();
 
@@ -790,7 +796,8 @@ export class ReportEditorComponent implements OnInit, OnChanges, OnDestroy {
     }
   }
   private handleArrowKeys = (e: KeyboardEvent) => {
-    if (!this.report) {
+    // Under the window of a run nothing is edited: these keys are listened to in the whole page
+    if (!this.report || this.currentRun) {
       return;
     }
     // if a form control or modal dialog has focus, do not intercept Ctrl+V for report paste
@@ -2786,12 +2793,19 @@ export class ReportEditorComponent implements OnInit, OnChanges, OnDestroy {
       this.refreshSubReport();
     }
   }
+  /**
+   * Runs the report (or only some subreports) and gives its PDF (`executed`). It can be stopped, from
+   * its window or by closing the designer: then the editor stays as it was and nothing is previewed.
+   */
   public async preview(subreportIndexes?: number[]) {
     if (!this.report) {
       return;
     }
     this.runError.set(null);
-    const loading = await this.pres.mostrarLoading();
+    // One at a time: a host may ask again without waiting
+    this.currentRun?.cancel();
+    const run = this.pres.mostrarProgresoInforme();
+    this.currentRun = run;
     try {
       const request = new ExecuteReportRequest();
       //newReport.params = [];
@@ -2800,7 +2814,14 @@ export class ReportEditorComponent implements OnInit, OnChanges, OnDestroy {
       request.report = this.report;
       request.subreportIndexes = subreportIndexes;
       // request.reportJson = JSON.stringify(this.report);
-      const result = await this.reportService.getExecuteReportResponse(request);
+      const call = this.reportService.getExecuteReportResponse(request, undefined, {
+        signal: run.signal,
+        onProgress: (progress) => run.update(progress),
+      });
+      // Stopped, it is over here at once, and whatever the call still answers is dropped
+      const result = await Promise.race([call, run.aborted]);
+      await run.close();
+      run.signal.throwIfAborted();
       // No rows: said in the designer's language («No data available to print»), as the Delphi
       // designer says it, not as a failure of some component.
       if (result.noData) throw new Error(this.translator.TranslateStr(799));
@@ -2819,11 +2840,21 @@ export class ReportEditorComponent implements OnInit, OnChanges, OnDestroy {
 
       this.executed.emit(result.result);
     } catch (error) {
+      await run.close();
+      if (run.signal.aborted) {
+        // Only what the person stopped is said, not what stopped because the designer went on
+        if (run.stopping()) {
+          this.pres.mostrarAviso(this.translator.t("RunProgress_Stopped"));
+        }
+        return;
+      }
       // Shown here: the toolbar and the report menu call this without waiting, so a thrown error
       // (a missing table, a wrong expression) only reached the console and the preview did nothing.
       await this.pres.mostrarError(error);
     } finally {
-      loading.ocultar();
+      if (this.currentRun === run) {
+        this.currentRun = undefined;
+      }
     }
   }
   /** Selects a component by its name: its subreport, then the item on the canvas (and in the tree). */

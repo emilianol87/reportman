@@ -1722,5 +1722,20 @@
   "CopilotNotInHub": "Questa connessione non è nell'Hub",
   "CopilotLocalSchemasAdminOnly": "Solo chi progetta i report può modificare gli schemi locali",
   "CopilotOverPlan": "Troppo grande per il piano gratuito con l'IA nel cloud: scegli uno schema più piccolo, usa l'IA del tuo Agent o passa a un piano a pagamento.",
-  "CopilotChooseSubschema": "Scegli un sottoschema di {{alias}}, o creane uno con «Nuovo schema locale…»: all'IA arriva solo un sottoschema."
+  "CopilotChooseSubschema": "Scegli un sottoschema di {{alias}}, o creane uno con «Nuovo schema locale…»: all'IA arriva solo un sottoschema.",
+  "RunProgress_Running": "Calcolo del report…",
+  "RunProgress_Opening": "Apertura di {{dataset}}…",
+  "RunProgress_OpeningData": "Apertura dei dati…",
+  "RunProgress_Reading": "Lettura di {{dataset}}…",
+  "RunProgress_ReadingRecords": "Lettura di {{dataset}}: {{record}} record",
+  "RunProgress_ProcessingOf": "Elaborazione del record {{record}} di {{recordCount}} di {{dataset}}",
+  "RunProgress_Processing": "Elaborazione del record {{record}} di {{dataset}}",
+  "RunProgress_Page": "Pagina {{page}}",
+  "RunProgress_RenderingOf": "Disegno della pagina {{page}} di {{pageCount}}",
+  "RunProgress_Rendering": "Disegno della pagina {{page}}",
+  "RunProgress_Finishing": "Completamento del documento…",
+  "RunProgress_Stop": "Ferma",
+  "RunProgress_Stopping": "Arresto in corso…",
+  "RunProgress_Stopped": "Calcolo interrotto",
+  "RunProgress_Interrupted": "Il server ha interrotto il calcolo prima della fine. Riprova."
 }

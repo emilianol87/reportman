@@ -2,7 +2,7 @@ import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   fontDirectories,
   fontFiles,
@@ -12,6 +12,7 @@ import {
   renderParametersForm,
   ParameterException,
   type OpenReportOptions,
+  type ReportRunProgress,
 } from '@reportman/node';
 import { pdfCreation } from '../../reportman-engine/test/golden-run.js';
 
@@ -250,6 +251,65 @@ describe('reportman-node: the fonts option', () => {
 });
 
 describe('reportman-node: progress and cancellation', () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  /** Each look at the clock finds it a second later: every notice the run could give is given. */
+  const hastyClock = (): void => {
+    let time = 1_000_000;
+    vi.spyOn(Date, 'now').mockImplementation(() => (time += 1000));
+  };
+  const twoPass = { beforeRun: (m: { twoPass: boolean }) => void (m.twoPass = true) };
+
+  it('says "page X of Y" when every page was calculated before drawing the first one', async () => {
+    const report = await openReport(path.join(samples, 'customers.rep'), goldenOptions('customers', twoPass));
+    hastyClock();
+    const said: ReportRunProgress[] = [];
+    await report.executeToPdf({}, { onRunProgress: (p) => said.push(p) });
+    expect(said.filter((p) => p.stage !== 'Processing')).toEqual([
+      { stage: 'Opening', dataset: 'CUST' },
+      { stage: 'Rendering', page: 1, pageCount: 3 },
+      { stage: 'Rendering', page: 2, pageCount: 3 },
+      { stage: 'Rendering', page: 3, pageCount: 3 },
+      { stage: 'Finishing' },
+    ]);
+    const last = said.filter((p) => p.stage === 'Processing').at(-1)!;
+    expect(last).toMatchObject({ dataset: 'CUST', page: 3 });
+    expect(last.record).toBe(last.recordCount);
+  });
+
+  it('does not say it of a report that draws each page as it calculates it, not even at the last one', async () => {
+    const report = await openReport(path.join(samples, 'customers.rep'), goldenOptions('customers'));
+    hastyClock();
+    const said: ReportRunProgress[] = [];
+    const pdf = await report.executeToPdf({}, { compressed: false, onRunProgress: (p) => said.push(p), signal: new AbortController().signal });
+    expect(new Set(said.map((p) => p.stage))).toEqual(new Set(['Opening', 'Processing', 'Finishing']));
+    expect(said.some((p) => 'pageCount' in p)).toBe(false);
+    // The same PDF with somebody listening
+    expect(Buffer.compare(Buffer.from(pdf), Buffer.from(csPdf('customers')))).toBe(0);
+  });
+
+  it.each(['Opening', 'Processing', 'Rendering', 'Finishing'])('stops while %s, with the reason of the signal', async (stage) => {
+    const report = await openReport(path.join(samples, 'customers.rep'), goldenOptions('customers', twoPass));
+    hastyClock();
+    const controller = new AbortController();
+    const reason = new Error('the user pressed Stop');
+    let last = '';
+    const run = report.executeToPdf(
+      {},
+      {
+        signal: controller.signal,
+        onRunProgress: (p) => {
+          last = p.stage;
+          if (p.stage === stage) controller.abort(reason);
+        },
+      },
+    );
+    await expect(run).rejects.toBe(reason);
+    expect(last).toBe(stage);
+  });
+
   it('reports the records and pages, and the last call has them all', async () => {
     const report = await openReport(path.join(samples, 'customers.rep'), { connections: { SAMPLES: sqlite(samplesDb) } });
     const calls: [number, number][] = [];

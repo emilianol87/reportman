@@ -1722,5 +1722,20 @@
   "CopilotNotInHub": "Esta conexión no está en el Hub",
   "CopilotLocalSchemasAdminOnly": "Solo quien diseña informes puede editar los esquemas locales",
   "CopilotOverPlan": "Demasiado grande para el plan gratuito con la IA en la nube: elige un esquema más pequeño, usa la IA de tu Agent o cambia a un plan de pago.",
-  "CopilotChooseSubschema": "Elige un subesquema de {{alias}}, o crea uno con «Nuevo esquema local…»: a la IA solo le llega un subesquema."
+  "CopilotChooseSubschema": "Elige un subesquema de {{alias}}, o crea uno con «Nuevo esquema local…»: a la IA solo le llega un subesquema.",
+  "RunProgress_Running": "Calculando el informe…",
+  "RunProgress_Opening": "Abriendo {{dataset}}…",
+  "RunProgress_OpeningData": "Abriendo los datos…",
+  "RunProgress_Reading": "Leyendo {{dataset}}…",
+  "RunProgress_ReadingRecords": "Leyendo {{dataset}}: {{record}} registros",
+  "RunProgress_ProcessingOf": "Procesando registro {{record}} de {{recordCount}} de {{dataset}}",
+  "RunProgress_Processing": "Procesando registro {{record}} de {{dataset}}",
+  "RunProgress_Page": "Página {{page}}",
+  "RunProgress_RenderingOf": "Dibujando página {{page}} de {{pageCount}}",
+  "RunProgress_Rendering": "Dibujando página {{page}}",
+  "RunProgress_Finishing": "Terminando el documento…",
+  "RunProgress_Stop": "Detener",
+  "RunProgress_Stopping": "Deteniendo…",
+  "RunProgress_Stopped": "Cálculo detenido",
+  "RunProgress_Interrupted": "El servidor cortó el cálculo antes de terminar. Vuelve a intentarlo."
 }

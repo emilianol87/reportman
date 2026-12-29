@@ -27,6 +27,24 @@ your program gives is read from its catalog (kept five minutes). The catalog is 
 PostgreSQL, MySQL, SQL Server and Firebird; an Agent connection has no schema here
 (Reportman.Server's AI package describes it).
 
+## The preview
+
+`POST /api/designer/ExecuteReport` answers the PDF when it is done.
+`POST /api/designer/ExecuteReportStream` takes the same body, with the same permissions, and answers
+events (`text/event-stream`) for a window that says where the report is and can stop it:
+
+```
+data: {"progress":{"stage":"Processing","dataset":"ARTIC","record":3200,"recordCount":12400,"page":41}}
+
+data: {"result":{...},"noData":false}
+
+data: [DONE]
+```
+
+The progress is the `ReportRunProgress` of `@reportman/node`, at least one a second even when nothing has
+changed; the last answer is the very JSON of `ExecuteReport`, its errors included. When the client goes
+away the report stops, in both routes, and the query that is running with it.
+
 ## Use
 
 ```js

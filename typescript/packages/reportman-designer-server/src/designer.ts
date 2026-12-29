@@ -6,6 +6,7 @@
 //   POST {base}/api/designer/ReadReport     open a report and the designer's tools (operation)
 //   POST {base}/api/designer/WriteReport    save a report (with the ETag it was opened with)
 //   POST {base}/api/designer/ExecuteReport  the preview: the PDF of a report or of an unsaved one
+//   POST {base}/api/designer/ExecuteReportStream  the same preview, saying where it is meanwhile (events)
 //   GET  {base}/api/designer/SqlSchema      the tables and columns of a connection (SQL editor)
 //   GET  {base}/api/designer/agent-schemas  always [] (the Agent connections are of Reportman.Server)
 //   POST {base}/api/designer/ToXml, FromXml, SqlColumns, AiContext   the AI copilot's operations

@@ -5,6 +5,7 @@
 
 import { EOL } from 'node:os';
 import {
+  abortReason,
   CultureInfo,
   NetException,
   type ConnectionRequest,
@@ -205,11 +206,14 @@ export class PostgresConnection implements DataConnection {
       for (const st of statements) {
         if (st.sql.trim().length === 0) continue;
         const r = yield* wait(
-          this.transport.query({
-            text: st.sql,
-            values: st.parameters.map((i) => wire[i]!.value),
-            types: st.parameters.map((i) => wire[i]!.oid),
-          }),
+          this.transport.query(
+            {
+              text: st.sql,
+              values: st.parameters.map((i) => wire[i]!.value),
+              types: st.parameters.map((i) => wire[i]!.oid),
+            },
+            command.signal,
+          ),
         );
         // The reader is on the first statement that returns rows (a query, even with no rows)
         if (first === null && r.described) first = r;
@@ -218,6 +222,7 @@ export class PostgresConnection implements DataConnection {
       yield* this.loadTypes(first.fields);
       return yield* this.read(first);
     } catch (e) {
+      if (command.signal?.aborted) throw abortReason(command.signal);
       throw toException(e, this.settings.includeErrorDetail);
     }
   }

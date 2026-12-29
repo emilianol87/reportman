@@ -233,9 +233,31 @@ namespace Reportman.Reporting
         /// <summary>Ignored: there are no transactions.</summary>
         protected override DbTransaction DbTransaction { get; set; }
 
-        /// <summary>Nothing to cancel here: the asynchronous forms take a cancellation token.</summary>
+        // The request of the synchronous form that is running
+        private CancellationTokenSource _running;
+
+        /// <summary>Cancels the request that is running, from another thread (the asynchronous forms also take a
+        /// cancellation token). Nothing when none is running.</summary>
         public override void Cancel()
         {
+            CancellationTokenSource running = Volatile.Read(ref _running);
+            if (running != null)
+                running.Cancel();
+        }
+
+        private DataTable RunCancellable()
+        {
+            // Not disposed: Cancel may arrive while it ends, and it has neither timer nor wait handle
+            var running = new CancellationTokenSource();
+            Volatile.Write(ref _running, running);
+            try
+            {
+                return Run(running.Token).GetAwaiter().GetResult();
+            }
+            finally
+            {
+                Volatile.Write(ref _running, null);
+            }
         }
 
         /// <summary>A parameter.</summary>
@@ -247,7 +269,7 @@ namespace Reportman.Reporting
         /// <summary>Runs the SQL and gives its rows.</summary>
         protected override DbDataReader ExecuteDbDataReader(CommandBehavior behavior)
         {
-            return Run(CancellationToken.None).GetAwaiter().GetResult().CreateDataReader();
+            return RunCancellable().CreateDataReader();
         }
 
         /// <summary>Runs the SQL and gives its rows, stopping when <paramref name="cancellationToken"/> is cancelled.</summary>
@@ -260,14 +282,14 @@ namespace Reportman.Reporting
         /// <summary>Runs the SQL; the Agent does not say the rows affected (-1).</summary>
         public override int ExecuteNonQuery()
         {
-            Run(CancellationToken.None).GetAwaiter().GetResult();
+            RunCancellable();
             return -1;
         }
 
         /// <summary>The first value of the first row, or null.</summary>
         public override object ExecuteScalar()
         {
-            DataTable table = Run(CancellationToken.None).GetAwaiter().GetResult();
+            DataTable table = RunCancellable();
             return table.Rows.Count > 0 && table.Columns.Count > 0 ? table.Rows[0][0] : null;
         }
 

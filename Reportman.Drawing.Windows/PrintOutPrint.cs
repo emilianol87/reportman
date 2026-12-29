@@ -358,7 +358,8 @@ namespace Reportman.Drawing
 
                     }
                 }
-                docancel = false;
+                // Stopped while it calculated the page: the document is not printed by halves
+                docancel = FMeta.Stopped;
                 bool hasmorepages = false;
                 FCurrentPrintPage++;
                 if ((FCurrentPrintPage < doc.PrinterSettings.ToPage) && (FCurrentPrintPage < FMeta.Pages.CurrentCount))

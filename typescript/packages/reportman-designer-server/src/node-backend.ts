@@ -77,7 +77,7 @@ export function nodeDesignerBackend(reports: ReportServer, options: ReportServer
       const node = openReportModel(model, openOptions);
       return {
         prepareRun: () => node.prepareRun(),
-        executeToPdf: ({ subReportIndexes, onMetafile }) => node.executeToPdf(null, { defaults: true, subReportIndexes, onMetafile }),
+        executeToPdf: (options) => node.executeToPdf(null, { ...options, defaults: true }),
       };
     },
     fingerprint,

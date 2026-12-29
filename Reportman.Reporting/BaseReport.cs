@@ -798,17 +798,110 @@ namespace Reportman.Reporting
         /// </summary>
         public bool UpdatePageSize;
         /// <summary>
+        /// Receives where the run of the report is: the stage, the dataset, the record and the page (see
+        /// <see cref="ReportRunProgress"/>). It is called in the thread of the run, at most twice a second, and an
+        /// error in it does not stop the report. <see cref="OnProgress"/> and <see cref="OnWorkProgress"/> are not
+        /// affected.
+        /// </summary>
+        [System.Text.Json.Serialization.JsonIgnore]
+        [Newtonsoft.Json.JsonIgnore]
+        public IProgress<ReportRunProgress> RunProgress
+        {
+            get { return FMetaFile.RunProgress; }
+            set { FMetaFile.RunProgress = value; }
+        }
+        /// <summary>
+        /// Cancels the run of the report from any thread, also while it waits for the database: the query is stopped
+        /// (IDbCommand.Cancel, or the request of the Agent). The run ends in an
+        /// <see cref="OperationCanceledException"/> with the datasets closed. With a connection of the host
+        /// (<see cref="Reportman.Reporting.DatabaseInfo.SqlExecuter"/>) it depends on the Cancel of its commands.
+        /// </summary>
+        [System.Text.Json.Serialization.JsonIgnore]
+        [Newtonsoft.Json.JsonIgnore]
+        public CancellationToken RunCancellation
+        {
+            get { return FMetaFile.RunCancellation; }
+            set { FMetaFile.RunCancellation = value; }
+        }
+        /// <summary>
+        /// The end of a run that was cancelled: whatever error it stopped with (the one of the database, or that one
+        /// wrapped with the name of an item), it is said as what it is, with the datasets closed.
+        /// </summary>
+        protected Exception RunCancelled(Exception E)
+        {
+            try
+            {
+                DeActivateDatasets();
+            }
+            catch (Exception)
+            {
+                // A connection whose query was stopped may refuse to end its transaction: closed all the same
+            }
+            return new OperationCanceledException(Translator.TranslateStr(503), E, RunCancellation);
+        }
+        private void NotifyOpening(string alias)
+        {
+            RunCancellation.ThrowIfCancellationRequested();
+            if (FMetaFile.RunProgressDue(ReportRunStage.Opening, true))
+                FMetaFile.NotifyRunProgress(new ReportRunProgress { Stage = ReportRunStage.Opening, Dataset = alias });
+        }
+        /// <summary>A dataset that is read whole into memory has this many rows already.</summary>
+        internal void ReadingRecords(string alias, int records, int? total)
+        {
+            RunCancellation.ThrowIfCancellationRequested();
+            if (FMetaFile.RunProgressDue(ReportRunStage.Reading, false))
+                FMetaFile.NotifyRunProgress(new ReportRunProgress
+                {
+                    Stage = ReportRunStage.Reading,
+                    Dataset = alias,
+                    Record = records,
+                    RecordCount = total
+                });
+        }
+        // The record is the one of the main subreport that prints: the datasets of its details are opened again for
+        // each one of its records, and their names and numbers would jump
+        private void NotifyProcessing()
+        {
+            ReportRunProgress progress = new ReportRunProgress { Stage = ReportRunStage.Processing };
+            int pages = FMetaFile.Pages.CurrentCount;
+            if (pages > 0)
+                progress.Page = pages;
+            int index = Math.Min(CurrentSubReportIndex, SubReports.Count - 1);
+            if (index >= 0)
+            {
+                SubReport main = SubReports[index];
+                for (int i = 0; (i < SubReports.Count) && (main.ParentSubReport != null); i++)
+                    main = main.ParentSubReport;
+                int dataindex = main.Alias.Length == 0 ? -1 : DataInfo.IndexOf(main.Alias);
+                if (dataindex >= 0)
+                {
+                    ReportDataset data = DataInfo[dataindex].Data;
+                    progress.Dataset = main.Alias;
+                    // Closed at the end of the report, when its numbers are gone
+                    if (data.Active && (data.RecordNumber > 0))
+                    {
+                        progress.Record = data.RecordNumber;
+                        progress.RecordCount = data.TotalRecords;
+                    }
+                }
+            }
+            FMetaFile.NotifyRunProgress(progress);
+        }
+        /// <summary>
         /// Internal progress procedure
         /// </summary>
         /// <param name="finished">When finished calls an event if assigned</param>
 		protected void CheckProgress(bool finished)
         {
+            RunCancellation.ThrowIfCancellationRequested();
+            if (FMetaFile.RunProgressDue(ReportRunStage.Processing, finished))
+                NotifyProcessing();
             mmlast = System.DateTime.Now;
             TimeSpan difmilis = mmlast - mmfirst;
 #if REPMAN_COMPACT
 			if ((difmilis.Seconds>=(double)MILIS_PROGRESS_DEFAULT/1000) || finished)
 #else
-            if ((difmilis.Milliseconds >= MILIS_PROGRESS_DEFAULT) || finished)
+            if ((difmilis.TotalMilliseconds >= MILIS_PROGRESS_DEFAULT) || finished)
 #endif
             {
                 mmfirst = System.DateTime.Now;
@@ -1236,6 +1329,9 @@ namespace Reportman.Reporting
             catch (Exception E)
             {
                 FExecuting = false;
+                // Cancelled by its token in its own thread: nobody waits for the exception, and it is not an error
+                if ((FThreadExec != null) && RunCancellation.IsCancellationRequested)
+                    return;
                 if ((FThreadExec == null && (!AbortingThread)))
                     throw;
                 if (!(AbortingThread))
@@ -2097,6 +2193,7 @@ namespace Reportman.Reporting
                         }
                         if (dinfo.DataReader == null && openDataset)
                         {
+                            NotifyOpening(dinfo.Alias);
                             UpdateParamsBeforeOpen(i, true);
                             dinfo.Connect();
                         }

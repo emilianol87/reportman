@@ -89,8 +89,20 @@ public sealed class DesignerService
         ReportParameters.ApplyDefaults(report);
     }
 
-    public ReportResult Execute(Report report, List<int>? subreportIndexes)
+    public ReportResult Execute(Report report, List<int>? subreportIndexes) => Execute(report, subreportIndexes, null, CancellationToken.None);
+
+    /// <summary>
+    /// Calculates a report to PDF as the preview does.
+    /// </summary>
+    /// <param name="report">The report, which keeps the progress and the stop of this run.</param>
+    /// <param name="subreportIndexes">Only these subreports, or null for all of them.</param>
+    /// <param name="progress">Receives where the calculation is, in its thread; null when nobody listens.</param>
+    /// <param name="cancellationToken">Stops it, also while it waits for the database: it ends in an
+    /// <see cref="OperationCanceledException"/> with the connections closed.</param>
+    public ReportResult Execute(Report report, List<int>? subreportIndexes, IProgress<ReportRunProgress>? progress, CancellationToken cancellationToken)
     {
+        report.RunProgress = progress;
+        report.RunCancellation = cancellationToken;
         report.UpdateReferences();
         if (subreportIndexes != null)
             report.ExecuteSubReportIndexes = subreportIndexes;

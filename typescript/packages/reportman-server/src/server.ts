@@ -134,9 +134,10 @@ export interface ReportServerOptions {
   /**
    * The "text" format: the PLAIN text of Reportman.Server by default (PrintOutText with the PLAIN
    * driver, its bytes read in code page 437 and answered in UTF-8); a function gives another one
-   * (another driver, a printer configuration), false turns the format off (501).
+   * (another driver, a printer configuration), false turns the format off (501). The signal it receives
+   * aborts when the client goes away: pass it to the run (RunOptions.signal).
    */
-  text?: ((report: NodeReport, assign: Readonly<Record<string, unknown>>) => Promise<Uint8Array>) | false;
+  text?: ((report: NodeReport, assign: Readonly<Record<string, unknown>>, signal?: AbortSignal) => Promise<Uint8Array>) | false;
   /** The clock of TODAY, NOW and the dates of the PDF (the system clock by default). */
   clock?: PdfClock;
   /** The version the health check gives (the one of the server's package by default). */
@@ -312,6 +313,8 @@ export class ReportServer implements HttpServerLike {
     try {
       return await this.route(request);
     } catch (e) {
+      // The client did not wait, and the report stopped with it: nobody reads this answer
+      if (request.signal?.aborted) return json(499, { error: 'The client closed the connection.' });
       return errorResponse(e);
     }
   }
@@ -386,29 +389,29 @@ export class ReportServer implements HttpServerLike {
         parameters = { ...parameters, ...b.parameters };
         format = format ?? b.format;
       }
-      return this.execute(alias, reportPath, format, parameters, request.query.get('download'));
+      return this.execute(alias, reportPath, format, parameters, request.query.get('download'), request.signal);
     }
     return json(404, { error: 'Not found.' });
   }
 
-  private async execute(alias: string, reportPath: string, format: string | undefined, assign: Record<string, unknown>, download: string | null): Promise<ServerResponse> {
+  private async execute(alias: string, reportPath: string, format: string | undefined, assign: Record<string, unknown>, download: string | null, signal?: AbortSignal): Promise<ServerResponse> {
     const name = format === undefined || format.trim().length === 0 ? 'pdf' : format.trim().toLowerCase();
     const meta = FORMATS[name];
     if (meta === undefined) throw new ServerError(400, `Unknown format '${format}'. Use pdf, metafile, text or csv.`);
     const { report, path } = await this.open(alias, reportPath);
     let bytes: Uint8Array;
-    if (name === 'pdf') bytes = await report.executeToPdf(null, { assign });
-    else if (name === 'metafile') bytes = writeRpmf(await report.executeToMetafile(null, { assign }), { compressed: true });
+    if (name === 'pdf') bytes = await report.executeToPdf(null, { assign, signal });
+    else if (name === 'metafile') bytes = writeRpmf(await report.executeToMetafile(null, { assign, signal }), { compressed: true });
     else if (name === 'csv') {
       // Semicolon separated and quoted, UTF-8 with its BOM, as Reportman.Server (repwebexe's CSV)
-      const csv = encoder.encode(metafileToCsv(await report.executeToMetafile(null, { assign }), { separator: ';' }));
+      const csv = encoder.encode(metafileToCsv(await report.executeToMetafile(null, { assign, signal }), { separator: ';' }));
       bytes = new Uint8Array(csv.length + 3);
       bytes.set([0xef, 0xbb, 0xbf]);
       bytes.set(csv, 3);
     } else {
       const text = this.options.text ?? plainText;
       if (text === false) throw new ServerError(501, 'The text format is not supported by this server.');
-      bytes = await text(report, assign);
+      bytes = await text(report, assign, signal);
     }
     const fileName = path.replace(/^.*\//, '').replace(/\.rep$/i, '') + '.' + meta.extension;
     // A download as ASP.NET's File(bytes, type, name) writes it; inline as Reportman.Server sets it
@@ -426,10 +429,10 @@ export class ReportServer implements HttpServerLike {
  * and printed by PrintOutText with the PLAIN driver, a report without data an error; the bytes read
  * in code page 437 (PrintResult) and answered in UTF-8.
  */
-async function plainText(report: NodeReport, assign: Readonly<Record<string, unknown>>): Promise<Uint8Array> {
+async function plainText(report: NodeReport, assign: Readonly<Record<string, unknown>>, signal?: AbortSignal): Promise<Uint8Array> {
   const device = new TextDevice({ driver: 'PLAIN' });
   device.emptyReportThrowException = true;
-  const bytes = await report.executeWithDevice(device, (run) => runReportToText(run), null, { assign });
+  const bytes = await report.executeWithDevice(device, (run) => runReportToText(run), null, { assign, signal });
   return encodeUtf8(decodeCp437(bytes));
 }
 

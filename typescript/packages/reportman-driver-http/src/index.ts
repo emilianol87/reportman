@@ -74,7 +74,7 @@ export class AgentConnection implements DataConnection {
 
   /** HttpAgentExecutor.Open: the command of a dataset, and the one of GETVALUEFROMSQL. */
   query(command: QueryCommand): Promise<QueryResult> {
-    return this.executor.execute(command.sql, command.parameters);
+    return this.executor.execute(command.sql, command.parameters, command.signal);
   }
 
   close(): void {}

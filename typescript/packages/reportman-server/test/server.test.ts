@@ -7,7 +7,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import zlib from 'node:zlib';
 import { fileURLToPath } from 'node:url';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { sqlite } from '@reportman/node';
 import { decodeCp437 } from '@reportman/export';
 import { createReportServer, fastifyPlugin, nodeHandler, type HttpServerLike, type ReportServerOptions } from '@reportman/server';
@@ -77,6 +77,42 @@ describe('@reportman/server: listing', () => {
     expect(Object.keys(params[0]!).sort()).toEqual(['allowNulls', 'description', 'hint', 'name', 'type', 'value', 'visible']);
     const described = (await (await get(open.url + '/api/reports/SAMPLES/parameters/describe?path=invoices')).json()) as { name: string; typeName: string }[];
     expect(described.map((p) => p.name)).toEqual(expect.arrayContaining(['FIRST_ORDER', 'LAST_ORDER']));
+  });
+});
+
+describe('@reportman/server: a client that does not wait', () => {
+  it('stops the report, its query too, in every format', async () => {
+    const stopped: string[] = [];
+    let closed = 0;
+    let asked: () => void = () => undefined;
+    const slow = await listen({
+      ...base,
+      connections: {
+        SAMPLES: () => ({
+          query: (command) =>
+            new Promise((_resolve, reject) => {
+              command.signal!.addEventListener('abort', () => {
+                stopped.push(command.dataset);
+                reject(new Error('operation was cancelled'));
+              });
+              asked();
+            }),
+          close: () => void closed++,
+        }),
+      },
+    });
+    try {
+      let n = 0;
+      for (const format of ['pdf', 'metafile', 'csv', 'text']) {
+        const controller = new AbortController();
+        asked = () => controller.abort();
+        await expect(fetch(slow.url + '/api/reports/SAMPLES/execute?path=customers.rep&format=' + format, { signal: controller.signal })).rejects.toThrow(/abort/i);
+        n++;
+        await vi.waitFor(() => expect([stopped.length, closed]).toEqual([n, n]));
+      }
+    } finally {
+      await slow.close();
+    }
   });
 });
 

@@ -27,6 +27,7 @@
 import type { DatabaseInfo, DataInfo } from '@reportman/lib';
 import type { CsDecimal } from '../util/decimal.js';
 import type { RpDateTime } from '../util/datetime.js';
+import type { RunSignal } from '../report/progress.js';
 import type { MaybePromise } from './op.js';
 
 /**
@@ -131,6 +132,13 @@ export interface QueryCommand {
   readonly parameters: readonly QueryParameter[];
   /** The dataset alias the command belongs to ("" for GETVALUEFROMSQL). */
   readonly dataset: string;
+  /**
+   * The signal of the run, when it has one: a connection that can stop a running query stops it when
+   * the signal aborts, and fails (the run fails with the reason of the signal, whatever the error). One
+   * that cannot, as SQLite or a connection that answers synchronously, may leave it: the run stops as
+   * soon as the query answers.
+   */
+  readonly signal?: RunSignal;
 }
 
 /** An open connection (IDbConnection with its implicit transaction). */

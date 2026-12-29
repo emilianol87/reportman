@@ -1126,9 +1126,15 @@ namespace Reportman.Designer
             nprintdriver.PreviewWindow.Parent = Parent;
             nprintdriver.PreviewWindow.Dock = DockStyle.Fill;
             nprintdriver.ShowEmptyReportMessage = true;
+            nprintdriver.ShowProgress = true;
             try
             {
                 nprintdriver.Print(ReportToPrint.MetaFile);
+                if (nprintdriver.Stopped)
+                {
+                    nprintdriver.PreviewWindow.SendToBack();
+                    return false;
+                }
                 nprintdriver.PreviewWindow.BringToFront();
             }
             catch

@@ -12,14 +12,17 @@ import os from 'node:os';
 import type { SecureContextOptions } from 'node:tls';
 import tedious from 'tedious';
 import {
+  abortReason,
   CultureInfo,
   NetException,
+  onAbort,
   type ConnectionRequest,
   type DataConnection,
   type DataValue,
   type IsolationLevelName,
   type QueryCommand,
   type QueryResult,
+  type RunSignal,
 } from '@reportman/engine';
 import { type SqlSettings, parseDataSource } from './connectionstring.js';
 import { type SqlError, SqlException, clientSqlException, invalidOperation, notSupported } from './errors.js';
@@ -290,12 +293,17 @@ export class MsSqlConnection implements DataConnection {
     const sql = rewritePlaceholders(command.sql, command.parameters);
     const collation = (this.connection as unknown as { databaseCollation?: { toBuffer(): Buffer } }).databaseCollation?.toBuffer().subarray(0, 5) ?? Buffer.alloc(5);
     const bound = command.parameters.length > 0 ? bindParameters(command.parameters, { culture: this.options.culture, collation }) : null;
-    const run = this.queue.then(() => this.execute(sql, bound));
+    const run = this.queue.then(() => this.execute(sql, bound, command.signal));
     this.queue = run.catch(() => undefined);
     return run;
   }
 
-  private execute(sql: string, bound: ReturnType<typeof bindParameters> | null): Promise<TypedResult> {
+  /**
+   * Sends the command and reads its answer. When the signal aborts, the server is told to stop it (the
+   * attention of SqlCommand.Cancel); tedious ends the connection of one that does not answer to that.
+   */
+  private execute(sql: string, bound: ReturnType<typeof bindParameters> | null, signal?: RunSignal): Promise<TypedResult> {
+    if (signal?.aborted) return Promise.reject(abortReason(signal));
     if (this.broken !== null) return Promise.reject(clientSqlException('A transport-level error has occurred when sending the request to the server.', 0, this.broken));
     return new Promise<TypedResult>((resolve, reject) => {
       // The response in order: until the first result set, its rows, and after it
@@ -311,8 +319,15 @@ export class MsSqlConnection implements DataConnection {
         else if (phase === 'first') errorsInFirst.push(e);
         else if (errorsBefore.length > 0 || e.class >= 20) errorsBefore.push(e);
       };
+      let forget = (): void => undefined;
       const request = new tedious.Request(bound === null ? sql : 'sp_executesql', (err) => {
         this.listener = null;
+        forget();
+        // A stopped command has no error of the server, only the rows that had come
+        if (signal?.aborted) {
+          reject(abortReason(signal));
+          return;
+        }
         // SqlDataReader: an error before the first result set reads the whole response and
         // raises every error; an error inside it is raised by Read; the later ones are left
         if (errorsBefore.length > 0) failure = new SqlException(errorsBefore);
@@ -357,6 +372,7 @@ export class MsSqlConnection implements DataConnection {
         for (const p of bound.parameters) request.addParameter(p.name, RAW_PARAMETER as unknown as (typeof tedious.TYPES)[keyof typeof tedious.TYPES], p.raw);
         this.connection.callProcedure(request);
       }
+      forget = onAbort(signal, () => this.connection.cancel());
     });
   }
 

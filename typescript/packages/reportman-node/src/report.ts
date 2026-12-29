@@ -11,6 +11,7 @@ import {
   type ParameterDescription,
   type ParameterInput,
   type ReportRun,
+  type ReportRunListener,
 } from '@reportman/engine';
 import { createDataHost, type DataSources } from './host.js';
 import { fontLibrary, type FontOptions } from './fonts.js';
@@ -65,13 +66,21 @@ export interface PdfOptions extends RunOptions {
 /** Options of one run (executeToPdf, executeToMetafile, executeWithDevice). */
 export interface RunOptions {
   /**
-   * Cancels the run: it fails with the reason of the signal (an AbortError by default). The run
-   * looks at it between pages and while it lays out records; a query already sent to the database
-   * runs to its end.
+   * Cancels the run at any moment: it fails with the reason of the signal (an AbortError by default)
+   * and its connections close. The run looks at it while it lays out records and draws pages, and the
+   * drivers of PostgreSQL, Firebird, MySQL, SQL Server and the Agent stop the query that is running.
+   * SQLite, and any driver with `synchronous`, cannot be interrupted in the middle of a query: this
+   * thread waits for it, and the run stops when it answers.
    */
   signal?: AbortSignal;
   /** Progress: the records and pages so far, at most every half second and at the end. */
   onProgress?: (recordCount: number, pageCount: number) => void;
+  /**
+   * Where the run is, for a progress window: its stage, the dataset, the record of how many and the
+   * page (ReportRunProgress). Called when the stage or the dataset changes and, meanwhile, at most
+   * every half second. What it throws does not stop the run.
+   */
+  onRunProgress?: ReportRunListener;
   /**
    * Values set straight on the parameters, as the execute endpoint of Reportman.Server does
    * (ReportExecutionService.ApplyParameters): any parameter, hidden ones too, by its alias or its
@@ -254,7 +263,7 @@ export class NodeReport {
           : fontLibrary(fontsOption);
     const model = this.fresh();
     if (this.options.beforeRun !== undefined) this.options.beforeRun(model);
-    const { signal, onProgress } = runOptions;
+    const { signal, onProgress, onRunProgress } = runOptions;
     return prepareReport(model, {
       device: device ?? new PdfDevice({ clock, fonts }),
       data: createDataHost(this.options),
@@ -262,14 +271,10 @@ export class NodeReport {
       host,
       convertToDotNet: true,
       subReportIndexes: runOptions.subReportIndexes,
-      // The engine cancels when its progress callback returns true
-      onProgress:
-        signal === undefined && onProgress === undefined
-          ? undefined
-          : (records, pages) => {
-              onProgress?.(records, pages);
-              return signal?.aborted === true;
-            },
+      // The engine would cancel if its callback returned true, and the one of the options returns nothing
+      onProgress: onProgress === undefined ? undefined : (records, pages) => void onProgress(records, pages),
+      onRunProgress,
+      signal,
     });
   }
 }
@@ -311,6 +316,9 @@ function wallClock(clock: PdfClock): RpDateTime {
  * first page is laid out while measuring with the device), the document starts, and each page is
  * drawn as soon as it is generated, the next one requested after it. A report with nothing to
  * print throws NoDataToPrintException (EmptyReportThrowException, as the .NET server).
+ *
+ * The progress says "page 12 of 87" only when the 87 were already calculated as the drawing begins; a
+ * report whose pages are drawn as they are calculated goes on saying how far its records are.
  */
 async function printPdf(run: ReportRun, device: PdfDevice, signal?: AbortSignal): Promise<Uint8Array> {
   const meta = run.metaFile;
@@ -322,7 +330,10 @@ async function printPdf(run: ReportRun, device: PdfDevice, signal?: AbortSignal)
   if (meta.pages.currentCount < device.fromPage) throw new Error('The report has no page to print');
   device.setOrientation(meta.orientation);
   device.setPageSize(meta.pages.get(0).pageDetail);
+  // Looked at once: at its last page every report has all of them calculated
+  const pageCount = run.calculated ? Math.min(device.toPage, meta.pages.currentCount) : undefined;
   while (meta.pages.currentCount > current) {
+    if (pageCount !== undefined) await run.tell({ stage: 'Rendering', page: current + 1, pageCount });
     const page = meta.pages.get(current);
     if (page.updatedPageSize) {
       device.setOrientation(page.orientation);
@@ -335,6 +346,7 @@ async function printPdf(run: ReportRun, device: PdfDevice, signal?: AbortSignal)
     signal?.throwIfAborted();
     await run.requestPage(current);
   }
+  await run.tell({ stage: 'Finishing' });
   device.endDocument(meta);
   return device.pdfBytes;
 }

@@ -32,6 +32,7 @@ export * from "./lib/api/models/requests.js";
 export * from "./lib/api/services/report.service.js";
 export * from "./lib/api/services/ireport.service.js";
 export * from "./lib/api/models/report-result.js";
+export * from "./lib/api/models/run-progress.js";
 export * from "./lib/i18n/i18n.js";
 export * from "./lib/api/services/report-hydration.js";
 export { readReportXml, loadReportXml, readComponentsXml, ReportReaderError, DFM_FORMAT_MESSAGE } from "./lib/xml/report-reader.js";

@@ -131,10 +131,16 @@ const pdf = await report.executeToPdf({ FIRST_ORDER: 7, LAST_ORDER: 9 });
 - `beforeRun(model)`, an option of `openReport`, adjusts the fresh copy of the report each step
   runs, as an old host did before running it: the language (`model.language = 4`) or the value
   of a hidden parameter (`CODEMP`), which `executeToPdf` does not take from the caller.
-- `executeToPdf(values, { signal, onProgress })` (and `executeToMetafile`): an `AbortSignal`
-  cancels the run, which then fails with the reason of the signal; `onProgress(records, pages)`
-  is called at most every half second and at the end. A query already sent to the database runs
-  to its end.
+- `executeToPdf(values, { signal, onRunProgress })` (and `executeToMetafile`, `executeWithDevice`): an
+  `AbortSignal` cancels the run at any moment, which then fails with the reason of the signal, its
+  connections closed. The drivers of PostgreSQL, Firebird, MySQL, SQL Server and the Agent stop the query
+  that is running; SQLite, and any driver with `synchronous: true`, cannot be interrupted in the middle
+  of a query, and the run stops when it answers.
+- `onRunProgress(progress)` says where the run is, for a progress window: its `stage` (`Opening`,
+  `Reading`, `Processing`, `Rendering`, `Finishing`), the `dataset`, its `record` of `recordCount` and the
+  `page`. It is called when the stage or the dataset changes and, meanwhile, at most every half second. What
+  is not known is left out: `pageCount` comes only while `Rendering`, when every page was already
+  calculated before drawing the first one. `onProgress(records, pages)` is the simple form.
 - A report that reads data while it prints (GETVALUEFROMSQL, a dataset opened on demand) needs a
   driver with `synchronous: true`. With an asynchronous one it fails, and
   `isSynchronousDataRequired(error)` tells it apart, so a host can run it again synchronously.

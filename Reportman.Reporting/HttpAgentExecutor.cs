@@ -150,15 +150,8 @@ namespace Reportman.Reporting
             if (!(ncommand is HttpAgentCommand cmd))
                 throw new ArgumentException("Command must be HttpAgentCommand");
 
-            return ExecuteSql(cmd.CommandText, cmd.GetParameterInfos());
-        }
-
-        /// <summary>
-        /// Executes SQL and returns a DataTable.
-        /// </summary>
-        private DataTable ExecuteSql(string sql, List<DbParameterInfo> parameters)
-        {
-            return ExecuteSqlAsync(sql, parameters, CancellationToken.None).GetAwaiter().GetResult();
+            using (HttpAgentCommand.Execution execution = cmd.BeginExecution())
+                return ExecuteSqlAsync(cmd.CommandText, cmd.GetParameterInfos(), execution.Token).GetAwaiter().GetResult();
         }
 
         /// <summary>
@@ -582,9 +575,66 @@ namespace Reportman.Reporting
         public void Prepare() { }
 
         /// <summary>
-        /// Attempts to cancel execution. No-op for the HTTP Agent path.
+        /// Cancels the request that is running, from another thread: the execution ends in an
+        /// <see cref="OperationCanceledException"/>. Nothing when none is running.
         /// </summary>
-        public void Cancel() { }
+        public void Cancel()
+        {
+            Execution execution = Volatile.Read(ref _execution);
+            if (execution != null)
+                execution.Cancel();
+        }
+
+        private Execution _execution;
+
+        /// <summary>
+        /// The execution of the command, that <see cref="Cancel"/> stops; the one already begun when an executer
+        /// calls another one (the direct channel falls back to HTTP).
+        /// </summary>
+        internal Execution BeginExecution()
+        {
+            Execution execution = _execution;
+            if (execution == null)
+            {
+                execution = new Execution(this);
+                Volatile.Write(ref _execution, execution);
+            }
+            execution.Begin();
+            return execution;
+        }
+
+        /// <summary>One execution of the command, until it is disposed as many times as begun.</summary>
+        internal sealed class Execution : IDisposable
+        {
+            private readonly HttpAgentCommand _command;
+            // Not disposed: Cancel may arrive while it ends, and it has neither timer nor wait handle
+            private readonly CancellationTokenSource _source = new CancellationTokenSource();
+            private int _begun;
+
+            internal Execution(HttpAgentCommand command)
+            {
+                _command = command;
+            }
+
+            internal CancellationToken Token => _source.Token;
+
+            internal void Begin()
+            {
+                _begun++;
+            }
+
+            internal void Cancel()
+            {
+                _source.Cancel();
+            }
+
+            public void Dispose()
+            {
+                _begun--;
+                if (_begun == 0)
+                    Volatile.Write(ref _command._execution, null);
+            }
+        }
 
         /// <summary>
         /// Releases resources used by the command. No-op for the HTTP Agent path.

@@ -335,9 +335,11 @@ namespace Reportman.Reporting
                 }
                 printing = true;
             }
-            catch
+            catch (Exception E)
             {
                 MetaFile.Empty = true;
+                if (RunCancellation.IsCancellationRequested)
+                    throw RunCancelled(E);
                 throw;
             }
         }
@@ -1265,6 +1267,8 @@ namespace Reportman.Reporting
                 pagefooters = null;
                 ErrorProcessing = true;
                 LastErrorProcessing = E.Message;
+                if (RunCancellation.IsCancellationRequested)
+                    throw RunCancelled(E);
                 throw;
             }
             bool aresult = (section == null);

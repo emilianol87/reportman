@@ -4,8 +4,8 @@
 // expression (GETVALUEFROMSQL, a dataset opened on demand), as the C# engine does with Npgsql.
 
 import { MessageChannel, Worker, receiveMessageOnPort, type MessagePort } from 'node:worker_threads';
-import type pg from 'pg';
-import type { MaybePromise } from '@reportman/engine';
+import pg from 'pg';
+import { cancellable, type MaybePromise, type RunSignal } from '@reportman/engine';
 import { closeSession, openSession, rawError, runQuery, runSimple, type RawError, type RawQuery, type RawResult, type RawSession } from './raw.js';
 
 /** A failure of the transport, as plain data (see raw.ts). */
@@ -21,7 +21,8 @@ export interface Transport {
   readonly synchronous: boolean;
   /** Connects; gives the run-time parameters the server reported. */
   open(config: pg.ClientConfig): MaybePromise<Record<string, string>>;
-  query(q: RawQuery): MaybePromise<RawResult>;
+  /** Runs a statement; the signal stops it (not the synchronous transport, whose thread waits for the answer). */
+  query(q: RawQuery, signal?: RunSignal): MaybePromise<RawResult>;
   simple(sql: string): MaybePromise<void>;
   close(): MaybePromise<void>;
 }
@@ -34,14 +35,35 @@ const fail = (e: unknown): never => {
 export class AsyncTransport implements Transport {
   readonly synchronous = false;
   private session: RawSession | null = null;
+  private config: pg.ClientConfig = {};
 
   async open(config: pg.ClientConfig): Promise<Record<string, string>> {
+    this.config = config;
     this.session = await openSession(config).catch(fail);
     return this.session.parameters;
   }
 
-  query(q: RawQuery): Promise<RawResult> {
-    return runQuery(this.session!, q).catch(fail);
+  query(q: RawQuery, signal?: RunSignal): Promise<RawResult> {
+    const session = this.session!;
+    return cancellable(
+      signal,
+      () => runQuery(session, q).catch(fail),
+      () => this.cancel(session),
+      () => (session.client as unknown as { connection: { stream: { destroy(): void } } }).connection.stream.destroy(),
+    );
+  }
+
+  /** Tells the server to stop what the session runs, from another connection of the same user. */
+  private async cancel(session: RawSession): Promise<void> {
+    const { processID } = session.client as unknown as { processID: number };
+    const client = new pg.Client(this.config);
+    client.on('error', () => undefined);
+    try {
+      await client.connect();
+      await client.query('SELECT pg_cancel_backend($1)', [processID]);
+    } finally {
+      client.end().catch(() => undefined);
+    }
   }
 
   simple(sql: string): Promise<void> {

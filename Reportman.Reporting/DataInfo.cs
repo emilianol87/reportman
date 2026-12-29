@@ -253,6 +253,39 @@ namespace Reportman.Reporting
                 return;
             Data.First();
         }
+        // The execution of the command. While the run of the report can be cancelled its reader is watched, so the
+        // wait for the database can be stopped; otherwise the reader is the one of the provider
+        private IDataReader ExecuteCommand(CommandBehavior behavior)
+        {
+            RunCommand running = RunCommand.Watch(Command, Report.RunCancellation);
+            Func<IDataReader> execute;
+            if (behavior == CommandBehavior.Default)
+                execute = Command.ExecuteReader;
+            else
+                execute = delegate { return Command.ExecuteReader(behavior); };
+            if (running == null)
+                return execute();
+            try
+            {
+                return running.ExecuteReader(execute);
+            }
+            catch
+            {
+                running.Dispose();
+                throw;
+            }
+        }
+
+        // The rows of an executer (the Agent, or one of the host), all of them at once
+        private DataTable OpenExecuter(IDbCommandExecuter executer)
+        {
+            RunCommand running = RunCommand.Watch(Command, Report.RunCancellation);
+            if (running == null)
+                return executer.Open(Command);
+            using (running)
+                return running.Call(delegate { return executer.Open(Command); });
+        }
+
         /// <summary>
         /// Open the dataset and read the first record into the data variable
         /// </summary>
@@ -271,6 +304,7 @@ namespace Reportman.Reporting
                 Data.CurrentReader = null;
                 Data.CurrentView = null;
                 Data.UpdateColumns = true;
+                Data.OnReadingRows = delegate (int rows) { Report.ReadingRecords(Alias, rows, null); };
 
                 Params aparams = Report.Params;
 
@@ -433,14 +467,11 @@ namespace Reportman.Reporting
                     }
                     if (dbitem.SqlExecuter != null)
                     {
-                        Data.CurrentView = new DataView(dbitem.SqlExecuter.Open(Command));
+                        Data.CurrentView = new DataView(OpenExecuter(dbitem.SqlExecuter));
                     }
                     else
                     {
-                        if (OpenBehavior == CommandBehavior.Default)
-                            areader = Command.ExecuteReader();
-                        else
-                            areader = Command.ExecuteReader(OpenBehavior);
+                        areader = ExecuteCommand(OpenBehavior);
                         DataReader = areader;
                         Data.CurrentReader = DataReader;
                     }
@@ -626,7 +657,7 @@ namespace Reportman.Reporting
                 if ((source.Data.CurrentReader == null) && (source.Data.CurrentView == null))
                     Report.UpdateParamsBeforeOpen(index, true);
                 source.Connect();
-                DataTable data = ReadUnionSource(source.Data);
+                DataTable data = ReadUnionSource(source.Data, source.Alias);
                 if ((i == 0) || (!ParallelUnion))
                 {
                     client = CombineAddDataset(client, data, GroupUnion, indexFields, Alias);
@@ -667,7 +698,7 @@ namespace Reportman.Reporting
         /// <summary>
         /// The rows of a dataset from its current row to its last one, with its columns.
         /// </summary>
-        private static DataTable ReadUnionSource(ReportDataset data)
+        private DataTable ReadUnionSource(ReportDataset data, string alias)
         {
             DataTable table = new DataTable();
             foreach (DataColumn column in data.Columns)
@@ -678,6 +709,7 @@ namespace Reportman.Reporting
                 if (row == null)
                     break;
                 table.Rows.Add(row.ItemArray);
+                Report.ReadingRecords(alias, table.Rows.Count, data.TotalRecords);
                 data.Next();
             }
             return table;
@@ -1032,11 +1064,11 @@ namespace Reportman.Reporting
 
                     if (dbitem.SqlExecuter != null)
                     {
-                        Data.CurrentView = new DataView(dbitem.SqlExecuter.Open(Command));
+                        Data.CurrentView = new DataView(OpenExecuter(dbitem.SqlExecuter));
                     }
                     else
                     {
-                        IDataReader areader = Command.ExecuteReader();
+                        IDataReader areader = ExecuteCommand(CommandBehavior.Default);
                         DataReader = areader;
                         Data.UpdateColumns = (OldSQLUsed != Command.CommandText);
                         Data.CurrentReader = areader;

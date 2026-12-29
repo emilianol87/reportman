@@ -44,6 +44,27 @@ public class ReportGenericResponse
     public string? ErrorMessage { get; set; }
     public string? ErrorComponentName { get; set; }
     public string? ErrorComponentProperty { get; set; }
+
+    /// <summary>The message of an error and, when the engine says it, the component and the property that failed.</summary>
+    public void SetError(Exception ex)
+    {
+        ErrorMessage = ex.Message;
+        switch (ex)
+        {
+            case ReportException rpex:
+                ErrorComponentName = rpex.Item?.Name;
+                ErrorComponentProperty = rpex.PropertyName;
+                break;
+            case ReportNamedException rpna:
+                ErrorComponentName = rpna.ItemName;
+                ErrorComponentProperty = rpna.PropertyName;
+                break;
+            case ReportExecutionException rpre:
+                ErrorComponentName = rpre.ComponentName;
+                ErrorComponentProperty = rpre.PropertyName;
+                break;
+        }
+    }
 }
 
 /// <summary>

@@ -11,6 +11,7 @@ import { createRequire } from 'node:module';
 import path from 'node:path';
 import mysql from 'mysql2';
 import {
+  cancellable,
   type ConnectionRequest,
   CultureInfo,
   type DataConnection,
@@ -308,11 +309,16 @@ export class MySqlConnection implements DataConnection {
   private readonly bind: BindOptions;
   private readonly read: ReadOptions;
   private open = true;
+  /** The connection was given up: the server did not stop a cancelled query. */
+  private lost = false;
+  /** Where it connected, for the second connection that stops a query. */
+  private readonly target: mysql.ConnectionOptions;
   /** Commands run one after another, as on one MySqlConnection. */
   private queue: Promise<unknown> = Promise.resolve();
 
-  private constructor(connection: mysql.Connection, settings: ConnectionSettings, options: ConnectionOptions) {
+  private constructor(connection: mysql.Connection, target: mysql.ConnectionOptions, settings: ConnectionSettings, options: ConnectionOptions) {
     this.connection = connection;
+    this.target = target;
     this.bind = {
       noBackslashEscapes: settings.noBackslashEscapes,
       allowUserVariables: settings.allowUserVariables,
@@ -356,18 +362,21 @@ export class MySqlConnection implements DataConnection {
       connectAttributes: settings.applicationName.length > 0 ? { program_name: settings.applicationName } : undefined,
     };
     let connection: mysql.Connection | undefined;
+    let connected: mysql.ConnectionOptions = base;
     let lastError: unknown;
     for (const host of hosts) {
       const unix = settings.protocol === 'Unix' || (process.platform !== 'win32' && (host.startsWith('/') || host.startsWith('./')));
       // without TLS (and off a Unix socket) the password goes RSA-encrypted, as MySqlConnector allows it
       const target: mysql.ConnectionOptions = unix ? { ...base, socketPath: host } : { ...base, host, authPlugins: rsaPlugins(settings) };
       try {
-        connection = await connect(ssl === undefined ? target : { ...target, ssl });
+        connected = ssl === undefined ? target : { ...target, ssl };
+        connection = await connect(connected);
       } catch (e) {
         const code = (e as { code?: string }).code;
         // SSL Mode=Preferred: a server without TLS is used without it
         if (code === 'HANDSHAKE_NO_SSL_SUPPORT' && settings.sslMode === 'Preferred' && options.ssl === undefined) {
           try {
+            connected = target;
             connection = await connect(target);
           } catch (e2) {
             lastError = e2;
@@ -391,7 +400,7 @@ export class MySqlConnection implements DataConnection {
       const [isolation, start] = startTransactionStatements(request.isolationLevel);
       await rawQuery(connection, isolation);
       await rawQuery(connection, start);
-      return new MySqlConnection(connection, settings, options);
+      return new MySqlConnection(connection, connected, settings, options);
     } catch (e) {
       connection.destroy();
       throw e;
@@ -404,9 +413,29 @@ export class MySqlConnection implements DataConnection {
     const parameters = new ParameterCollection(command.parameters);
     if (!this.open) throw invalidOperation('Connection must be Open; current state is Closed');
     if (command.sql.trim().length === 0) throw invalidOperation('CommandText must be specified');
-    const run = this.queue.then(() => this.run(command.sql, parameters));
+    const run = this.queue.then(() =>
+      cancellable(
+        command.signal,
+        () => this.run(command.sql, parameters),
+        () => this.cancel(),
+        () => {
+          this.lost = true;
+          this.connection.destroy();
+        },
+      ),
+    );
     this.queue = run.catch(() => undefined);
     return run;
+  }
+
+  /** MySqlCommand.Cancel: KILL QUERY from another connection. */
+  private async cancel(): Promise<void> {
+    const killer = await connect(this.target);
+    try {
+      await rawQuery(killer, 'KILL QUERY ' + String(this.connection.threadId));
+    } finally {
+      killer.destroy();
+    }
   }
 
   private async run(sql: string, parameters: ParameterCollection): Promise<QueryResult> {
@@ -443,6 +472,7 @@ export class MySqlConnection implements DataConnection {
     if (!this.open) return;
     this.open = false;
     await this.queue;
+    if (this.lost) return;
     try {
       await rawQuery(this.connection, commit ? 'commit' : 'rollback');
     } finally {

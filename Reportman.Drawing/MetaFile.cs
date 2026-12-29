@@ -1129,6 +1129,7 @@ namespace Reportman.Drawing
 		public void Clear()
         {
             FFinished = false;
+            Stopped = false;
             Pages.Clear();
             foreach (var embededFile in EmbeddedFiles)
             {
@@ -1165,6 +1166,117 @@ namespace Reportman.Drawing
         {
             if (OnWorkProgress != null)
                 OnWorkProgress(records, pagecount, ref docancel);
+        }
+        /// <summary>
+        /// Receives where the run of the report is, see <see cref="ReportRunProgress"/>: at most twice a second
+        /// (<see cref="RunProgressInterval"/>), and at each change of stage. It is called in the thread of the run; an error of the listener does not
+        /// stop it. Null: nobody listens.
+        /// </summary>
+        public IProgress<ReportRunProgress> RunProgress;
+        /// <summary>
+        /// Cancels the run of the report: calculating, waiting for the database and drawing. The run ends in an
+        /// <see cref="OperationCanceledException"/>.
+        /// </summary>
+        public CancellationToken RunCancellation;
+        /// <summary>
+        /// Who runs the calculation of the report when it is asked for pages (<see cref="BeginPrint"/>,
+        /// <see cref="RequestPage"/>) and the outputs given to <see cref="Run"/>: a desktop program gives here its
+        /// progress window. It ends when the work has ended, with its exception. Null: they run directly.
+        /// </summary>
+        public Action<Action> RunWith;
+        /// <summary>
+        /// True when the calculation was stopped (<see cref="RunCancellation"/>) with some pages already calculated and
+        /// a <see cref="RunWith"/>: the metafile keeps them, the last one perhaps unfinished, and there will be no more.
+        /// </summary>
+        public bool Stopped { get; private set; }
+        /// <summary>
+        /// Runs an output of the metafile, an export for example, with <see cref="RunWith"/>.
+        /// </summary>
+        /// <param name="work">The output.</param>
+        /// <returns>False when it was stopped.</returns>
+        public bool Run(Action work)
+        {
+            if (RunWith == null)
+            {
+                work();
+                return true;
+            }
+            try
+            {
+                RunWith(work);
+                return true;
+            }
+            catch (OperationCanceledException) when (RunCancellation.IsCancellationRequested)
+            {
+                // The report closed its data: what is not calculated will not be
+                if (!FFinished)
+                {
+                    Stopped = true;
+                    FFinished = true;
+                }
+                return false;
+            }
+        }
+        /// <summary>The milliseconds between two notices of <see cref="RunProgress"/> in the same stage.</summary>
+        public int RunProgressInterval = 500;
+        private readonly System.Diagnostics.Stopwatch runwatch = new System.Diagnostics.Stopwatch();
+        private ReportRunStage runstage;
+        /// <summary>
+        /// True when it is time for another notice of the run (<see cref="NotifyRunProgress"/>): somebody listens and
+        /// the stage is another one or <see cref="RunProgressInterval"/> went by. Asked before building the notice, it is cheap.
+        /// </summary>
+        /// <param name="stage">What the run is doing.</param>
+        /// <param name="force">Whatever the time: the end of a stage.</param>
+        public bool RunProgressDue(ReportRunStage stage, bool force)
+        {
+            if (RunProgress == null)
+                return false;
+            return force || (!runwatch.IsRunning) || (runstage != stage)
+                || (runwatch.ElapsedMilliseconds >= RunProgressInterval);
+        }
+        /// <summary>Tells the listener of <see cref="RunProgress"/> where the run is.</summary>
+        /// <param name="progress">The notice, a new object each time.</param>
+        public void NotifyRunProgress(ReportRunProgress progress)
+        {
+            IProgress<ReportRunProgress> listener = RunProgress;
+            if (listener == null)
+                return;
+            runstage = progress.Stage;
+#if NET48
+            runwatch.Reset();
+            runwatch.Start();
+#else
+            runwatch.Restart();
+#endif
+            try
+            {
+                listener.Report(progress);
+            }
+            catch (Exception)
+            {
+                // The report goes on without its progress
+            }
+        }
+        /// <summary>
+        /// A page is going to be drawn (or exported): stops here when the run was cancelled, and tells the page.
+        /// </summary>
+        /// <param name="page">The page, from 1, of the ones to draw.</param>
+        /// <param name="pagecount">The pages to draw when all of them were calculated before the first one was
+        /// drawn; null when they are calculated meanwhile, and the notices are the ones of the calculation.</param>
+        public void DrawingPage(int page, int? pagecount)
+        {
+            RunCancellation.ThrowIfCancellationRequested();
+            if (pagecount.HasValue && RunProgressDue(ReportRunStage.Rendering, false))
+                NotifyRunProgress(new ReportRunProgress { Stage = ReportRunStage.Rendering, Page = page, PageCount = pagecount });
+            RunCancellation.ThrowIfCancellationRequested();
+        }
+        /// <summary>The pages are drawn and the document is going to be ended.</summary>
+        public void FinishingDocument()
+        {
+            RunCancellation.ThrowIfCancellationRequested();
+            if (RunProgress != null)
+                NotifyRunProgress(new ReportRunProgress { Stage = ReportRunStage.Finishing });
+            RunCancellation.ThrowIfCancellationRequested();
         }
         /// <summary>
         /// Fires a OnWorkAsyncError
@@ -1390,6 +1502,7 @@ namespace Reportman.Drawing
                 astream.Write(StreamUtil.IntToByteArray(separator), 0, 4);
 
                 // Save the page to the stream
+                RunCancellation.ThrowIfCancellationRequested();
                 Pages[i].Version = FVersion;
                 Pages[i].SaveToStream(astream);
 
@@ -1990,7 +2103,12 @@ namespace Reportman.Drawing
             if (FFinished)
                 return true;
             if (OnRequestPage != null)
-                FFinished = OnRequestPage(pageindex);
+            {
+                if (RunWith == null)
+                    FFinished = OnRequestPage(pageindex);
+                else
+                    Run(delegate { FFinished = OnRequestPage(pageindex); });
+            }
             if (FReading)
             {
                 while ((FReading) && (Pages.CurrentCount <= pageindex))
@@ -2006,8 +2124,16 @@ namespace Reportman.Drawing
 		public void BeginPrint(PrintOut driver)
         {
             if (!FFinished)
+            {
+                Stopped = false;
                 if (OnBeginPrint != null)
-                    OnBeginPrint(driver);
+                {
+                    if (RunWith == null)
+                        OnBeginPrint(driver);
+                    else
+                        RunWith(delegate { OnBeginPrint(driver); });
+                }
+            }
         }
         /// <summary>
         /// Returns true if the object was found in the previous search

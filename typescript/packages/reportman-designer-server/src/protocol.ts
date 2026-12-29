@@ -4,6 +4,7 @@
 //   POST {base}/api/designer/ReadReport     open a report and the designer's tools (operation)
 //   POST {base}/api/designer/WriteReport    save a report (with the ETag it was opened with)
 //   POST {base}/api/designer/ExecuteReport  the preview: the PDF of a report or of an unsaved one
+//   POST {base}/api/designer/ExecuteReportStream  the same preview, saying where it is meanwhile (events)
 //   GET  {base}/api/designer/SqlSchema      the tables and columns of a connection (SQL editor)
 //   GET  {base}/api/designer/agent-schemas  always [] (the Agent connections are of Reportman.Server)
 //   POST {base}/api/designer/ToXml          the AI copilot: the report as .rep XML for the cloud
@@ -23,8 +24,9 @@
 // No Node.js API: the Node server (designer.ts) adds the report server and the element's files, and
 // a page can answer its designer itself (a service worker over a store in the browser).
 
+import type { ReportRunProgress } from '@reportman/engine';
 import type { ServerRequest, ServerResponse } from '@reportman/server';
-import { DesignerOperations, ForbiddenError, JsonText, NoDataError, componentOf, type AiProbeParameter } from './operations.js';
+import { DesignerOperations, ForbiddenError, JsonText, NoDataError, componentOf, type AiProbeParameter, type RunWatch } from './operations.js';
 import { parseDesignerJson } from './json.js';
 import { DesignerAiBridge, aiRouteMethod, type DesignerAiOptions } from './ai.js';
 
@@ -75,6 +77,15 @@ export class ReportJson {
  * stay), a report document as it is (ReportJson) and the text of a JsonText as it comes.
  */
 export function designerJson(status: number, value: unknown): ServerResponse {
+  return {
+    status,
+    headers: { 'content-type': 'application/json; charset=utf-8' },
+    body: encoder.encode(designerText(value)),
+  };
+}
+
+/** The text of designerJson. */
+function designerText(value: unknown): string {
   const raw: string[] = [];
   const marker = (text: string) => {
     raw.push(text);
@@ -87,12 +98,11 @@ export function designerJson(status: number, value: unknown): ServerResponse {
     return v;
   });
   if (raw.length > 0) text = text.replace(/"\\u0000rm-json:(\d+)\\u0000"/g, (_m, i: string) => raw[Number(i)]!);
-  return {
-    status,
-    headers: { 'content-type': 'application/json; charset=utf-8' },
-    body: encoder.encode(text),
-  };
+  return text;
 }
+
+/** How often ExecuteReportStream says something, even when nothing has changed, in milliseconds. */
+const HEARTBEAT_MS = 1000;
 
 /** JSON as ASP.NET writes an Ok(value) (System.Text.Json, web defaults): null members included. */
 export function webJson(status: number, value: unknown): ServerResponse {
@@ -262,6 +272,7 @@ export class DesignerProtocol {
       if (method === 'POST' && route === 'readreport') return await this.readReport(request);
       if (method === 'POST' && route === 'writereport') return await this.writeReport(request);
       if (method === 'POST' && route === 'executereport') return await this.executeReport(request);
+      if (method === 'POST' && route === 'executereportstream') return this.executeReportStream(request);
       if (method === 'POST' && route === 'toxml') return await this.toXml(request);
       if (method === 'POST' && route === 'fromxml') return await this.fromXml(request);
       if (method === 'POST' && route === 'sqlcolumns') return await this.sqlColumns(request);
@@ -397,8 +408,15 @@ export class DesignerProtocol {
     }
   }
 
+  /** POST ExecuteReport: the preview. It stops when the client goes away. */
   private async executeReport(request: ServerRequest): Promise<ServerResponse> {
-    const body = this.body(request);
+    const answer = await this.preview(request, this.body(request), { signal: request.signal });
+    // Nobody reads it: 499, as the servers that write down a client that did not wait
+    return designerJson(request.signal?.aborted ? 499 : 200, answer);
+  }
+
+  /** The answer of the preview (ExecuteReportResponse): its result, or errorMessage and the item that failed. */
+  private async preview(request: ServerRequest, body: Record<string, unknown>, watch: RunWatch): Promise<Record<string, unknown>> {
     try {
       const report = member(body, 'report') as Record<string, unknown> | null | undefined;
       const reportName = textMember(body, 'reportName') ?? '';
@@ -406,12 +424,83 @@ export class DesignerProtocol {
       else await this.require({ action: 'run', alias: splitName(reportName).alias }, request);
       const model = report ?? (await this.operations.readStoredModel(reportName)).model;
       const indexes = member(body, 'subreportIndexes');
-      const result = await this.operations.execute(model, Array.isArray(indexes) ? indexes.map(Number) : null, { reportName });
-      return designerJson(200, { result, noData: false });
+      const result = await this.operations.execute(model, Array.isArray(indexes) ? indexes.map(Number) : null, { reportName }, watch);
+      return { result, noData: false };
     } catch (e) {
-      if (e instanceof NoDataError) return designerJson(200, { noData: true, errorMessage: e.message });
-      return designerJson(200, { noData: false, ...errorAnswer(e) });
+      if (e instanceof NoDataError) return { noData: true, errorMessage: e.message };
+      return { noData: false, ...errorAnswer(e) };
     }
+  }
+
+  /**
+   * POST ExecuteReportStream: the preview of ExecuteReport (the same body and the same permissions) as
+   * events, for a window that says where it is and can stop it:
+   *
+   *   data: {"progress":{"stage":"Processing","dataset":"ARTIC","record":3200,"recordCount":12400,"page":41}}
+   *
+   * The last one is the very JSON of ExecuteReport, its errors included, and after it `data: [DONE]`. One
+   * goes every second even when nothing has changed, so a client that left is noticed soon, also behind a
+   * proxy; when it leaves, the report stops.
+   */
+  private executeReportStream(request: ServerRequest): ServerResponse {
+    const body = this.body(request);
+    const stop = new AbortController();
+    const stopNow = (): void => stop.abort(request.signal?.reason ?? new Error('The client closed the connection.'));
+    if (request.signal?.aborted) stopNow();
+    else request.signal?.addEventListener('abort', stopNow, { once: true });
+    let progress: ReportRunProgress = { stage: 'Opening' };
+    /** A notice nobody has read yet waits here: the next one takes its place, and the report does not wait. */
+    let waiting = false;
+    let open = true;
+    let heartbeat: ReturnType<typeof setInterval> | undefined;
+    const end = (): void => {
+      open = false;
+      clearInterval(heartbeat);
+      request.signal?.removeEventListener('abort', stopNow);
+    };
+    const event = (text: string): Uint8Array => encoder.encode('data: ' + text + '\n\n');
+    const tell = (controller: ReadableStreamDefaultController<Uint8Array>): void => {
+      if (!open) return;
+      waiting = (controller.desiredSize ?? 0) <= 0;
+      if (waiting) return;
+      controller.enqueue(event(JSON.stringify({ progress })));
+    };
+    const stream = new ReadableStream<Uint8Array>({
+      start: (controller) => {
+        tell(controller);
+        heartbeat = setInterval(() => tell(controller), HEARTBEAT_MS);
+        const watch: RunWatch = {
+          signal: stop.signal,
+          onRunProgress: (p) => {
+            progress = p;
+            tell(controller);
+          },
+        };
+        void this.preview(request, body, watch).then((answer) => {
+          if (!open) return;
+          end();
+          // A stopped report has no answer: whoever stopped it is not there
+          if (!stop.signal.aborted) {
+            controller.enqueue(event(designerText(answer)));
+            controller.enqueue(event('[DONE]'));
+          }
+          controller.close();
+        });
+      },
+      pull: (controller) => {
+        if (waiting) tell(controller);
+      },
+      cancel: () => {
+        end();
+        stopNow();
+      },
+    });
+    return {
+      status: 200,
+      headers: { 'content-type': 'text/event-stream; charset=utf-8', 'cache-control': 'no-cache', 'x-accel-buffering': 'no' },
+      body: new Uint8Array(0),
+      stream,
+    };
   }
 
   // ---- the AI ----

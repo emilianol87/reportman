@@ -15,7 +15,8 @@ export type Op<T> = Generator<unknown, T, unknown>;
 /** A value or a promise of it: what a host method may return. */
 export type MaybePromise<T> = T | PromiseLike<T>;
 
-function isThenable(value: unknown): value is PromiseLike<unknown> {
+/** Whether a host answered with a promise. */
+export function isThenable<T>(value: MaybePromise<T>): value is PromiseLike<T> {
   return (
     value !== null &&
     (typeof value === 'object' || typeof value === 'function') &&
@@ -26,6 +27,44 @@ function isThenable(value: unknown): value is PromiseLike<unknown> {
 /** Waits for a host result inside an Op: `const r = yield* wait(host.query(...))`. */
 export function* wait<T>(value: MaybePromise<T>): Op<T> {
   return (yield value) as T;
+}
+
+const TURN = Symbol('turn of the event loop');
+
+/**
+ * Lets the event loop run once, for a run that works with rows already in memory: timers, sockets and
+ * the signal that cancels it get their chance. In a synchronous evaluation (runSync) it does nothing.
+ */
+export function* turn(): Op<void> {
+  yield TURN;
+}
+
+/** The part of the platform a turn needs (the engine is compiled without DOM or Node types). */
+interface PlatformGlobals {
+  setImmediate?: (handler: () => void) => unknown;
+  MessageChannel?: new () => {
+    readonly port1: { onmessage: (() => void) | null; close(): void };
+    readonly port2: { postMessage(message: unknown): void };
+  };
+  setTimeout?: (handler: () => void, ms: number) => unknown;
+}
+
+const platform = globalThis as unknown as PlatformGlobals;
+
+/** Waits until the event loop has run: setImmediate, or a message where there is none (the timer of a browser waits 4 ms). */
+function nextTurn(): Promise<void> {
+  return new Promise<void>((resolve) => {
+    if (typeof platform.setImmediate === 'function') platform.setImmediate(resolve);
+    else if (typeof platform.MessageChannel === 'function') {
+      const channel = new platform.MessageChannel();
+      channel.port1.onmessage = () => {
+        channel.port1.close();
+        resolve();
+      };
+      channel.port2.postMessage(null);
+    } else if (typeof platform.setTimeout === 'function') platform.setTimeout(resolve, 0);
+    else resolve();
+  });
 }
 
 /** Runs an Op, awaiting the promises it yields. */
@@ -41,7 +80,10 @@ export async function runAsync<T>(op: Op<T>): Promise<T> {
     } else step = op.next(input);
     if (step.done) return step.value;
     const value = step.value;
-    if (isThenable(value)) {
+    if (value === TURN) {
+      await nextTurn();
+      input = undefined;
+    } else if (isThenable(value)) {
       try {
         input = await value;
       } catch (e) {
@@ -92,7 +134,8 @@ export function runSync<T>(op: Op<T>, what: string): T {
     } else step = op.next(input);
     if (step.done) return step.value;
     const value = step.value;
-    if (isThenable(value)) {
+    if (value === TURN) input = undefined;
+    else if (isThenable(value)) {
       // The pending host call is abandoned: its rejection must not be reported as unhandled.
       value.then(undefined, () => undefined);
       error = new SynchronousDataRequiredError(what);

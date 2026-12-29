@@ -32,6 +32,7 @@ import {
   type ReportRun,
   type StoredValue,
   type Variant,
+  type ReportRunListener,
 } from '@reportman/engine';
 import { DataInfo, DriverType, Param, ParamType, Report, VariantType as ModelVariantType, exportSubReport, importReport, writeReportXmlBytes, type Variant as ModelVariant } from '@reportman/lib';
 import { whyNotARead } from './ai-sql-guard.js';
@@ -69,8 +70,17 @@ export interface PrintedMetafile {
 export interface DesignerRunner {
   /** A fresh run of a fresh copy of the model, for the tools (functions, syntax, data). Close it. */
   prepareRun(): Promise<ReportRun>;
-  /** The preview: the PDF with the values the parameters form would start from. */
-  executeToPdf(options: { subReportIndexes?: number[]; onMetafile: (meta: PrintedMetafile) => void }): Promise<Uint8Array>;
+  /**
+   * The preview: the PDF with the values the parameters form would start from. A runner that knows how
+   * to stop, or to say where it is, uses the signal and onRunProgress.
+   */
+  executeToPdf(options: { subReportIndexes?: number[]; onMetafile: (meta: PrintedMetafile) => void } & RunWatch): Promise<Uint8Array>;
+}
+
+/** Who waits for a preview: the signal that stops it, and who wants to know where it is. */
+export interface RunWatch {
+  signal?: AbortSignal;
+  onRunProgress?: ReportRunListener;
 }
 
 /** Where the designer's operations store and run reports. */
@@ -399,7 +409,7 @@ export class DesignerOperations {
   }
 
   /** Execute: the preview, with the values the parameters form would start from. */
-  async execute(report: ReportDocument | Report, subreportIndexes: number[] | null, context: OperationContext = {}): Promise<ReportResult> {
+  async execute(report: ReportDocument | Report, subreportIndexes: number[] | null, context: OperationContext = {}, watch: RunWatch = {}): Promise<ReportResult> {
     const model = this.model(report);
     const runner = this.backend.open(model, this.aliasOf(context), true);
     let meta: PrintedMetafile | undefined;
@@ -408,6 +418,7 @@ export class DesignerOperations {
       pdf = await runner.executeToPdf({
         subReportIndexes: subreportIndexes ?? undefined,
         onMetafile: (m) => (meta = m),
+        ...watch,
       });
     } catch (e) {
       if (e instanceof NoDataToPrintException) throw new NoDataError(e.message);

@@ -2048,8 +2048,13 @@ namespace Reportman.Drawing
 
 
             MetaPage apage;
+            // The pages to draw, when there is none left to calculate
+            int? drawcount = null;
+            if (meta.Finished)
+                drawcount = Math.Min(ToPage, meta.Pages.CurrentCount) - FromPage + 1;
             while (meta.Pages.CurrentCount > FCurrentPage)
             {
+                meta.DrawingPage(FCurrentPage - FromPage + 2, drawcount);
                 apage = meta.Pages[FCurrentPage];
                 if (FCurrentPage == (FromPage - 1))
                 {
@@ -2081,6 +2086,7 @@ namespace Reportman.Drawing
                     EndPage(meta);
                 }
             }
+            meta.FinishingDocument();
             EndDocument(meta);
             return true;
         }

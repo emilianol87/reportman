@@ -167,4 +167,11 @@
 // Dialog surfaces opened through PresentacionService.
 .rp-designer-dialog .mat-mdc-dialog-surface { padding: 0; }
 .rp-loading-dialog .mat-mdc-dialog-surface { background: transparent; box-shadow: none; }
+// A running report: the window is there from the start (nothing under it can be touched) and is
+// seen when its run takes a while.
+.rp-run-progress-dialog .mat-mdc-dialog-surface { opacity: 0; background: var(--rpd-surface); border-radius: 6px; }
+.rp-run-progress-visible .mat-mdc-dialog-surface { opacity: 1; transition: opacity 120ms; }
+.rp-run-progress-backdrop.cdk-overlay-backdrop-showing { opacity: 0; }
+// The CDK puts the backdrop next to the window (an overlay in the top layer) or next to its wrapper
+.rp-run-progress-backdrop.cdk-overlay-backdrop-showing:has(~ .rp-run-progress-visible, + * .rp-run-progress-visible) { opacity: 1; }
 .rp-error-snack { --mdc-snackbar-container-color: #D32F2F; --mdc-snackbar-supporting-text-color: #fff; --mat-snack-bar-button-color: #fff; }

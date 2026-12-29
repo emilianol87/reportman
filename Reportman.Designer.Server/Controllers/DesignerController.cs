@@ -1,6 +1,7 @@
 using System.Text;
 using Microsoft.AspNetCore.Mvc;
 using Newtonsoft.Json;
+using Reportman.Drawing;
 using Reportman.Reporting;
 using Reportman.Reporting.Design.Json;
 
@@ -23,9 +24,11 @@ public sealed class DesignerController : ControllerBase
     private readonly ReportDocumentService _documents;
     private readonly ILogger<DesignerController> _logger;
     private readonly DatasetColumnsCache _columns;
+    private readonly IReportPreviewRunner _runner;
 
-    public DesignerController(DesignerService designer, ReportDocumentService documents, IDesignerAuthorization authorization, AiContextBuilder aiContext, SqlSchemaService sqlSchema, DatasetColumnsCache columns, ILogger<DesignerController> logger)
+    public DesignerController(DesignerService designer, ReportDocumentService documents, IDesignerAuthorization authorization, AiContextBuilder aiContext, SqlSchemaService sqlSchema, DatasetColumnsCache columns, IReportPreviewRunner runner, ILogger<DesignerController> logger)
     {
+        _runner = runner;
         _aiContext = aiContext;
         _columns = columns;
         _sqlSchema = sqlSchema;
@@ -145,8 +148,7 @@ public sealed class DesignerController : ControllerBase
         catch (Exception ex)
         {
             _logger.LogWarning(ex, "ReadReport {Operation} failed", request.Operation);
-            response.ErrorMessage = ex.Message;
-            FillComponent(response, ex);
+            response.SetError(ex);
         }
         return Json(response);
     }
@@ -179,30 +181,57 @@ public sealed class DesignerController : ControllerBase
         return Json(response);
     }
 
+    /// <summary>
+    /// The preview: the PDF of a report. It stops when the caller leaves, also while it waits for the database.
+    /// </summary>
     [HttpPost("ExecuteReport")]
     public async Task<IActionResult> ExecuteReport()
     {
         var request = await ReadBodyAsync<ExecuteReportRequest>();
-        var response = new ExecuteReportResponse();
+        try
+        {
+            return Json(await RunPreviewAsync(request, null, HttpContext.RequestAborted));
+        }
+        catch (OperationCanceledException) when (HttpContext.RequestAborted.IsCancellationRequested)
+        {
+            _logger.LogInformation("ExecuteReport stopped: the caller left");
+            return new EmptyResult();
+        }
+    }
+
+    /// <summary>
+    /// The preview with its progress, as server-sent events: a {"progress":{...}} frame while it is calculated, the
+    /// answer of ExecuteReport and [DONE]. Closing the connection stops the calculation.
+    /// </summary>
+    [HttpPost("ExecuteReportStream")]
+    public async Task ExecuteReportStream()
+    {
+        var request = await ReadBodyAsync<ExecuteReportRequest>();
+        try
+        {
+            await ReportPreviewStream.WriteAsync(HttpContext, (progress, stop) => RunPreviewAsync(request, progress, stop));
+        }
+        catch (Exception) when (HttpContext.RequestAborted.IsCancellationRequested)
+        {
+            _logger.LogInformation("ExecuteReportStream stopped: the caller left");
+        }
+    }
+
+    private async Task<ExecuteReportResponse> RunPreviewAsync(ExecuteReportRequest request, IProgress<ReportRunProgress>? progress, CancellationToken cancellationToken)
+    {
         try
         {
             if (request.Report != null) _authorization.RequireDesigner();
             else _authorization.RequireRun(DesignerService.SplitName(request.ReportName).Alias);
-            var report = request.Report ?? _designer.ReadStored(request.ReportName ?? "").Report;
-            response.Result = _designer.Execute(report, request.SubreportIndexes);
+            return await _runner.RunAsync(request, progress, cancellationToken);
         }
-        catch (ReportNoDataException ex)
-        {
-            response.ErrorMessage = ex.Message;
-            response.NoData = true;
-        }
-        catch (Exception ex)
+        catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
         {
             _logger.LogWarning(ex, "ExecuteReport failed");
-            response.ErrorMessage = ex.Message;
-            FillComponent(response, ex);
+            var response = new ExecuteReportResponse();
+            response.SetError(ex);
+            return response;
         }
-        return Json(response);
     }
 
     /// <summary>
@@ -312,27 +341,6 @@ public sealed class DesignerController : ControllerBase
 
     private static Report RequireReport(ReadReportRequest request) =>
         request.Report ?? throw new ArgumentException("This operation needs the report in the request");
-
-    private static void FillComponent(ReportGenericResponse response, Exception ex)
-    {
-        var inner = ex is ReportExecutionException rex ? rex.InnerException : ex;
-        switch (inner)
-        {
-            case ReportException rpex:
-                response.ErrorComponentName = rpex.Item?.Name;
-                response.ErrorComponentProperty = rpex.PropertyName;
-                break;
-            case ReportNamedException rpna:
-                response.ErrorComponentName = rpna.ItemName;
-                response.ErrorComponentProperty = rpna.PropertyName;
-                break;
-        }
-        if (ex is ReportExecutionException e2)
-        {
-            response.ErrorComponentName ??= e2.ComponentName;
-            response.ErrorComponentProperty ??= e2.PropertyName;
-        }
-    }
 
     private async Task<T> ReadBodyAsync<T>() where T : new()
     {

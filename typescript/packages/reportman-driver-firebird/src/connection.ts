@@ -6,6 +6,8 @@
 import type { EventEmitter } from 'node:events';
 import Firebird from 'node-firebird';
 import {
+  abortReason,
+  cancellable,
   CultureInfo,
   type ConnectionRequest,
   type DataConnection,
@@ -15,6 +17,7 @@ import {
   type QueryCommand,
   type QueryParameter,
   type QueryResult,
+  type RunSignal,
 } from '@reportman/engine';
 import type { ConnectionSettings } from './connectionstring.js';
 import { FbException, fbException } from './errors.js';
@@ -86,6 +89,9 @@ class DoubleParam {
 
 interface WireConnection {
   sendExecute(op: number, statement: unknown, transaction: unknown, callback: unknown, parameters?: unknown[]): void;
+  /** The connection is being closed: when its socket closes it does not connect again. */
+  _isDetach?: boolean;
+  _socket?: { destroy(): void } | null;
 }
 
 /**
@@ -119,6 +125,8 @@ export class FirebirdConnection implements DataConnection {
   private readonly params: ParameterContext;
   private readonly charset: Charset;
   private open = true;
+  /** The connection was given up: the server did not stop a cancelled query. */
+  private lost = false;
   /** The parameters of a statement to send as doubles, by index. */
   private readonly doubles = new WeakMap<object, Map<number, number>>();
   /** Commands run one after another, as on one FbConnection. */
@@ -171,9 +179,32 @@ export class FirebirdConnection implements DataConnection {
   query(command: QueryCommand): Promise<QueryResult> {
     // FbCommand.CheckCommand fails before anything reaches the server, and so this does, at once
     if (!this.open) throw invalidOperation('Connection must be valid and open.');
-    const run = this.queue.then(() => this.run(command));
+    const run = this.queue.then(() =>
+      cancellable(
+        command.signal,
+        () => this.run(command),
+        () => this.cancel(),
+        () => this.giveUp(),
+      ),
+    );
     this.queue = run.catch(() => undefined);
     return run;
+  }
+
+  /**
+   * Tells the server to stop what this connection runs (op_cancel, Firebird 2.5 and later, what
+   * fb_cancel_operation sends): the command fails there, executing or looking for its next rows.
+   */
+  private cancel(): Promise<void> {
+    return new Promise<void>((resolve, reject) => this.db.cancel((err: unknown) => (err ? reject(fbException(err)) : resolve())));
+  }
+
+  /** Drops the connection of a server that did not stop a cancelled query. */
+  private giveUp(): void {
+    this.lost = true;
+    const cnx = (this.db as unknown as { connection: WireConnection }).connection;
+    cnx._isDetach = true;
+    cnx._socket?.destroy();
   }
 
   private async run(command: QueryCommand): Promise<QueryResult> {
@@ -187,7 +218,7 @@ export class FirebirdConnection implements DataConnection {
     const tx = this.transaction;
     const statement = await call<WireStatement>((cb) => tx.newStatement(parsed.sql, cb as (err: Error | null, s: WireStatement) => void));
     try {
-      return await this.execute(statement, parsed.names, command.parameters, byName);
+      return await this.execute(statement, parsed.names, command.parameters, byName, command.signal);
     } finally {
       statement.drop();
     }
@@ -198,6 +229,7 @@ export class FirebirdConnection implements DataConnection {
     names: readonly string[],
     parameters: readonly QueryParameter[],
     byName: ReadonlyMap<string, QueryParameter>,
+    signal: RunSignal | undefined,
   ): Promise<QueryResult> {
     // FbCommand.ExecuteCommand: the parameters are checked and written first
     if (names.length > 0 && parameters.length === 0) throw new NetException('FbException', 'Must declare command parameters.');
@@ -258,7 +290,10 @@ export class FirebirdConnection implements DataConnection {
           continue;
         }
         const column = columns[i]!;
-        if (column.isBlob) cell = await readBlob(cell as BlobReader, tx);
+        if (column.isBlob) {
+          if (signal?.aborted) throw abortReason(signal);
+          cell = await readBlob(cell as BlobReader, tx);
+        }
         values[i] = column.convert(cell);
       }
       result.push(values);
@@ -270,6 +305,7 @@ export class FirebirdConnection implements DataConnection {
     if (!this.open) return;
     this.open = false;
     await this.queue;
+    if (this.lost) return;
     const tx = this.transaction;
     try {
       await call<void>((cb) => (commit ? tx.commit(cb) : tx.rollback(cb)));

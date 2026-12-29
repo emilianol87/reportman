@@ -113,6 +113,8 @@ export {
 } from './params/parameters.js';
 export type { ParameterDescription, ParameterOption, ParameterInput, ParameterJsonValue } from './params/parameters.js';
 export { ReportException, NoDataToPrintException } from './report/errors.js';
+export { abortReason, cancellable, onAbort } from './report/progress.js';
+export type { ReportRunListener, ReportRunProgress, ReportRunStage, RunSignal } from './report/progress.js';
 export { ReportRuntime, MAX_PAGENUM } from './report/report.js';
 export type { ReportProgress, ReportRuntimeOptions } from './report/report.js';
 // The identifier of an expression item (its Identifier), as a designer lists it apart

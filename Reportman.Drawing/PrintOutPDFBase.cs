@@ -530,8 +530,18 @@ namespace Reportman.Drawing
         /// <param name="meta"></param>
 		override public bool Print(MetaFile meta)
         {
-
-
+            try
+            {
+                return PrintDocument(meta);
+            }
+            catch (OperationCanceledException) when (meta.RunCancellation.IsCancellationRequested)
+            {
+                FPDFFile.AbortDoc();
+                throw;
+            }
+        }
+        private bool PrintDocument(MetaFile meta)
+        {
             bool aresult = base.Print(meta);
             int FCurrentPage = FromPage - 1;
             meta.RequestPage(FCurrentPage);
@@ -540,8 +550,13 @@ namespace Reportman.Drawing
             SetOrientation(meta.Orientation);
             SetPageSize(meta.Pages[0].PageDetail);
             MetaPage apage;
+            // The pages to draw, when there is none left to calculate
+            int? drawcount = null;
+            if (meta.Finished)
+                drawcount = Math.Min(ToPage, meta.Pages.CurrentCount) - FromPage + 1;
             while (meta.Pages.CurrentCount > FCurrentPage)
             {
+                meta.DrawingPage(FCurrentPage - FromPage + 2, drawcount);
                 apage = meta.Pages[FCurrentPage];
                 if (apage.UpdatedPageSize)
                 {
@@ -559,6 +574,7 @@ namespace Reportman.Drawing
                     break;
                 meta.RequestPage(FCurrentPage);
             }
+            meta.FinishingDocument();
             EndDocument(meta);
             return aresult;
         }

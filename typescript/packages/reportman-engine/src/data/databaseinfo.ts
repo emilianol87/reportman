@@ -5,7 +5,8 @@ import { DriverType, type DatabaseInfo } from '@reportman/lib';
 import { toUpperNet, trimNet } from '../util/chars.js';
 import type { ReportRuntime } from '../report/report.js';
 import type { ConnectionRequest, DataConnection, IsolationLevelName } from './host.js';
-import { type Op, wait } from './op.js';
+import { abortable } from '../report/progress.js';
+import { isThenable, type Op, wait } from './op.js';
 
 const ISOLATION_NAMES: Record<number, IsolationLevelName> = {
   [-1]: 'Unspecified',
@@ -123,7 +124,13 @@ export class ReportDatabase {
   *connect(): Op<void> {
     if (this.driver === DriverType.Mybase) return;
     if (this.connection !== null) return;
-    this.connection = yield* wait(this.report.host.connect(this.request()));
+    const { monitor, host } = this.report;
+    monitor.throwIfAborted();
+    const opening = host.connect(this.request());
+    // A run cancelled while the server does not answer stops now; the connection, if it opens later, is closed
+    this.connection = yield* wait(
+      monitor.signal !== undefined && isThenable(opening) ? abortable(opening, monitor.signal, (c) => c.close(false)) : opening,
+    );
   }
 
   /**

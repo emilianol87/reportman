@@ -179,23 +179,26 @@ namespace Reportman.Reporting
         public DataTable Open(IDbCommand ncommand)
         {
             SyncInnerConfig();
-            var direct = TryDirect(ncommand);
+            if (!(ncommand is HttpAgentCommand cmd)) return _inner.Open(ncommand);
+            // One execution for both transports: a cancel while one gives way to the other is not lost
+            using var execution = cmd.BeginExecution();
+            var direct = TryDirect(cmd, execution.Token);
             if (direct != null) return direct;
             return _inner.Open(ncommand);
         }
 
         // ─────────────── direct path ───────────────
 
-        private DataTable TryDirect(IDbCommand ncommand)
+        private DataTable TryDirect(HttpAgentCommand cmd, CancellationToken cancelled)
         {
             if (!ShouldTryDirect()) return null;
-            if (!(ncommand is HttpAgentCommand cmd)) return null;
             if (string.IsNullOrEmpty(BaseUrl)) return null;
             if (HubDatabaseId <= 0) return null;
 
             try
             {
-                using var cts = new CancellationTokenSource(ExecuteTimeout);
+                using var cts = CancellationTokenSource.CreateLinkedTokenSource(cancelled);
+                cts.CancelAfter(ExecuteTimeout);
                 // Detach from any captured SynchronizationContext (WPF UI
                 // thread, Winforms message loop) before awaiting — TryOpenAsync
                 // and ExecuteAsync inside Reportman.DataChannel use
@@ -205,7 +208,7 @@ namespace Reportman.Reporting
                 return Task.Run(() => TryDirectAsync(cmd, ct), ct)
                     .GetAwaiter().GetResult();
             }
-            catch (Exception)
+            catch (Exception) when (!cancelled.IsCancellationRequested)
             {
                 // Any unexpected synchronous failure: cool down, set Api,
                 // let the outer caller go to HTTP. We never raise from here.

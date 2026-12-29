@@ -123,6 +123,7 @@ namespace Reportman.Drawing
                         pnet.CurrentMetafile = nmeta;
                         foreach (var pagePosValue in Pages.Values)
                         {
+                            nmeta.DrawingPage(pagePosValue.PageIndex - frompage + 1, topage - frompage + 1);
                             var apage = nmeta.Pages[pagePosValue.PageIndex];
                             pagePosValue.XPosition = pagePosValue.XPosition + (maxWidth - pagePosValue.XSize) / 2;
                             using (Bitmap newBitmap = new Bitmap(pagePosValue.XSize, pagePosValue.YSize, System.Drawing.Imaging.PixelFormat.Format32bppArgb))

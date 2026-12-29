@@ -102,6 +102,10 @@ namespace Reportman.Reporting.Forms
                 FReport.MetaFile.Clear();
                 PreparePrint(meta);
             }
+            catch (OperationCanceledException) when (meta.RunCancellation.IsCancellationRequested)
+            {
+                // Stopped with the button of its progress window: an empty preview, not an error
+            }
             finally
             {
                 previewmetafile.MetaFile = meta;

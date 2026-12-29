@@ -659,17 +659,30 @@ namespace Reportman.Reporting
                 return;
             if (Connection != null)
             {
-                if (IntTransaction != null)
+                try
                 {
-                    IntTransaction.Commit();
-                    IntTransaction.Dispose();
-                    IntTransaction = null;
+                    if (IntTransaction != null)
+                    {
+                        try
+                        {
+                            IntTransaction.Commit();
+                        }
+                        finally
+                        {
+                            IntTransaction.Dispose();
+                            IntTransaction = null;
+                        }
+                    }
                 }
-                if (FConnection != null)
+                finally
                 {
-                    FConnection.Close();
-                    FConnection.Dispose();
-                    FConnection = null;
+                    // Also when the transaction does not end, after a query that was cancelled for example
+                    if (FConnection != null)
+                    {
+                        FConnection.Close();
+                        FConnection.Dispose();
+                        FConnection = null;
+                    }
                 }
             }
         }
@@ -1064,10 +1077,29 @@ namespace Reportman.Reporting
                     }
                 }
             }
-            if (SqlExecuter != null)
-                return SqlExecuter.Open(Command).CreateDataReader();
-            adatareader = Command.ExecuteReader();
-            return adatareader;
+            // Stopped with the run of the report, as the commands of the datasets
+            RunCommand running = Report == null ? null : RunCommand.Watch(Command, Report.RunCancellation);
+            if (running == null)
+            {
+                if (SqlExecuter != null)
+                    return SqlExecuter.Open(Command).CreateDataReader();
+                adatareader = Command.ExecuteReader();
+                return adatareader;
+            }
+            try
+            {
+                return running.ExecuteReader(delegate
+                {
+                    if (SqlExecuter != null)
+                        return SqlExecuter.Open(Command).CreateDataReader();
+                    return Command.ExecuteReader();
+                });
+            }
+            catch
+            {
+                running.Dispose();
+                throw;
+            }
         }
     }
 

@@ -46,11 +46,12 @@ import { DriverType } from '@reportman/lib';
 import { ReportDatabase } from '../data/databaseinfo.js';
 import { ReportDataInfo, sqlParameterName, variantDbType, variantParameterValue } from '../data/datainfo.js';
 import { NotSupportedYetError } from '../data/errors.js';
-import type { DataHost, ParameterValueType, QueryParameter } from '../data/host.js';
-import { type Op, runSync, wait } from '../data/op.js';
+import type { DataConnection, DataHost, ParameterValueType, QueryCommand, QueryParameter, QueryResult } from '../data/host.js';
+import { type Op, runSync, turn, wait } from '../data/op.js';
 import { ReportDataset } from '../data/reportdataset.js';
 import { ReportParam } from '../params/param.js';
 import { NoDataToPrintException, ReportException } from './errors.js';
+import { type ReportRunListener, RunMonitor, type RunSignal } from './progress.js';
 import {
   IdenBarcodeOp,
   IdenEof,
@@ -119,6 +120,13 @@ export interface ReportRuntimeOptions {
   translator?: Translator;
   /** Report progress, called at most every half second, and at the end. */
   onProgress?: ReportProgress;
+  /**
+   * Where the run is: its stage, the dataset, the record and the page. Called when the stage or the
+   * dataset changes and, meanwhile, at most every half second. What it throws does not stop the run.
+   */
+  onRunProgress?: ReportRunListener;
+  /** Cancels the run: it fails with the reason of the signal. */
+  signal?: RunSignal;
   /** Only these subreports (by index) and their children run (ExecuteSubReportIndexes). */
   subReportIndexes?: number[];
   /**
@@ -177,6 +185,8 @@ export class ReportRuntime {
   readonly locale: CultureInfo;
   readonly invariant = CultureInfo.invariant;
   private readonly onProgress: ReportProgress | undefined;
+  /** Who listens to the run, and whether it was cancelled. */
+  readonly monitor: RunMonitor;
 
   // The model, at run time
   readonly params: ReportParam[] = [];
@@ -218,6 +228,10 @@ export class ReportRuntime {
   private subreport: SubReportRuntime | null = null;
   printing = false;
   private fRecordCount = 0;
+  /** The main subreport that prints, the one the progress speaks of (null: nothing prints yet). */
+  private mainSubReport: SubReportRuntime | null = null;
+  /** The records of its dataset reached so far. */
+  private mainRecord = 0;
   currentSubReportIndex = 0;
   private currentSectionIndex = 0;
   private oldprintedsectionext: Point = pt(0, 0);
@@ -254,6 +268,7 @@ export class ReportRuntime {
     this.evalHost = options.evalHost;
     this.context = new RunContext(options.culture, this.translator, () => this.evalHost.now(), options.timeZone ?? utcTimeZone, () => this.convertedFromDelphi);
     this.onProgress = options.onProgress;
+    this.monitor = new RunMonitor(options.onRunProgress, options.signal);
     this.executeSubReportIndexes = options.subReportIndexes ?? null;
     this.fCompose = options.compose !== undefined;
     this.metaFile = options.compose ?? new MetaFile();
@@ -672,13 +687,25 @@ export class ReportRuntime {
     }
   }
 
-  /** DeActivateDatasets: every dataset and connection closed (connections commit). */
+  /**
+   * DeActivateDatasets: every dataset and connection closed (connections commit). Those of a cancelled
+   * run roll back, and what they answer does not matter: a query stopped half way may have ended the
+   * transaction, and the run already says that it was cancelled.
+   */
   *deActivateDatasets(): Op<void> {
     for (const d of this.dataInfos) {
       d.disConnect();
       d.disConnectMem();
     }
-    for (const db of this.databases) yield* db.disConnect();
+    for (const db of this.databases) {
+      if (!this.monitor.aborted) yield* db.disConnect();
+      else
+        try {
+          yield* db.close(false);
+        } catch {
+          // the next one has to close too
+        }
+    }
   }
 
   /** Every connection closed, HTTP agents too (the end of a run). */
@@ -733,14 +760,76 @@ export class ReportRuntime {
   // -------------------------------------------------------------------------------------------
   // Printing
 
-  private checkProgress(finished: boolean): void {
+  /**
+   * CheckProgress: tells who listens how far the report is, and fails when the run was cancelled.
+   * True when the run has to let the event loop run now (yield* turn()).
+   */
+  private checkProgress(finished: boolean): boolean {
+    this.monitor.throwIfAborted();
     const mmlast = Date.now();
-    // C# parity: the milliseconds component of the elapsed time, not the total
-    const difmilis = (mmlast - this.mmfirst) % 1000;
-    if (difmilis >= MILIS_PROGRESS_DEFAULT || finished) {
+    if (mmlast - this.mmfirst >= MILIS_PROGRESS_DEFAULT || finished) {
       this.mmfirst = Date.now();
       if (this.onProgress !== undefined && this.onProgress(this.fRecordCount, this.metaFile.pages.currentCount) === true)
         throw new UnNamedException(this.translator.translateStr(503));
+    }
+    if (!this.monitor.watched) return false;
+    // Once the last page is out its datasets are closed: there is nothing more to say of them
+    if (!this.lastPage || finished) this.tellProcessing(finished);
+    return this.monitor.turnDue();
+  }
+
+  /** The main subreport that prints from now on: the records of the progress start again with it. */
+  private startMainSubReport(subrep: SubReportRuntime): void {
+    this.mainSubReport = subrep;
+    this.mainRecord = 0;
+  }
+
+  /** Says the record of the main subreport and the pages so far. */
+  private tellProcessing(now: boolean): void {
+    const subrep = this.mainSubReport;
+    if (subrep === null) return;
+    const index = subrep.alias.length === 0 ? -1 : this.dataInfoIndexOf(subrep.alias);
+    const data = index < 0 ? undefined : this.dataInfos[index]!.data;
+    if (data !== undefined) this.mainRecord = Math.max(this.mainRecord, data.recordNumber);
+    this.monitor.tell(
+      'Processing',
+      data === undefined ? undefined : subrep.alias,
+      () => {
+        const recordCount = data?.recordTotal ?? 0;
+        return {
+          record: this.mainRecord,
+          recordCount: recordCount >= this.mainRecord ? recordCount : undefined,
+          page: this.metaFile.pages.currentCount,
+        };
+      },
+      now,
+    );
+  }
+
+  /** Says that a dataset opens, before its query is sent. A detail that opens again while the report prints says nothing. */
+  *tellOpening(alias: string): Op<void> {
+    this.monitor.throwIfAborted();
+    if (this.mainSubReport !== null || !this.monitor.watched) return;
+    // What was said has to go out before a query that may not let anything else run
+    if (this.monitor.tell('Opening', alias, () => ({})) || this.monitor.turnDue()) yield* turn();
+  }
+
+  /** Says the row of a dataset of a union being read; true when the event loop has to run now. */
+  tellReading(alias: string, data: ReportDataset): boolean {
+    this.monitor.throwIfAborted();
+    if (this.mainSubReport === null) this.monitor.tell('Reading', alias, () => ({ record: data.recordNumber, recordCount: data.recordTotal }));
+    return this.monitor.turnDue();
+  }
+
+  /** Runs a query with the signal of the run: cancelled, it fails with its reason, whatever the connection says. */
+  *runQuery(connection: DataConnection, command: QueryCommand): Op<QueryResult> {
+    const signal = this.monitor.signal;
+    this.monitor.throwIfAborted();
+    try {
+      return yield* wait(connection.query(signal === undefined ? command : { ...command, signal }));
+    } finally {
+      // Also when the query seems to have ended well: a server may give the rows it had when it stopped
+      this.monitor.throwIfAborted();
     }
   }
 
@@ -788,15 +877,15 @@ export class ReportRuntime {
 
   private *doPrintInternal(): Op<void> {
     if (!this.lastPage) {
-      this.checkProgress(false);
+      if (this.checkProgress(false)) yield* turn();
       while (!(yield* this.printNextPage())) {
-        this.checkProgress(false);
+        if (this.checkProgress(false)) yield* turn();
         if (this.pageNum > MAX_PAGENUM) throw new UnNamedException('Maximum number of pages reached' + String(MAX_PAGENUM));
         if (this.pageNum >= this.fintpageindex) break;
         if (this.lastPage) break;
       }
     }
-    this.checkProgress(false);
+    if (this.checkProgress(false)) yield* turn();
   }
 
   private updateChildSubreportIndexes(): void {
@@ -869,6 +958,7 @@ export class ReportRuntime {
     yield* this.endPrint();
     if (model.twoPass) this.metaFile.forwardOnly = false;
     this.mmfirst = Date.now();
+    this.mainSubReport = null;
     this.fDriver = driver;
     const meta = this.metaFile;
     if (!this.fCompose) {
@@ -1009,6 +1099,7 @@ export class ReportRuntime {
           } else dataavail = true;
         }
         if (dataavail) {
+          this.startMainSubReport(subrep);
           subrep.subReportChanged(SubReportEvent.SubReportStart, '');
           subrep.subReportChanged(SubReportEvent.DataChange, '');
           this.currentSectionIndex = -1;
@@ -1106,11 +1197,11 @@ export class ReportRuntime {
     if (this.section !== null) return true;
     // Check the condition
     while (this.currentSubReportIndex < this.subReports.length) {
-      this.checkProgress(false);
+      if (this.checkProgress(false)) yield* turn();
       let subrep = this.subReports[this.currentSubReportIndex]!;
       // The first section are the group footers until CurrentGroup
       while (subrep.currentGroupIndex !== 0) {
-        this.checkProgress(false);
+        if (this.checkProgress(false)) yield* turn();
         const lastdetail = subrep.lastDetail;
         const firstdetail = subrep.firstDetail;
         this.currentSectionIndex++;
@@ -1160,7 +1251,7 @@ export class ReportRuntime {
       }
       if (this.section !== null) break;
       while (this.currentSectionIndex < subrep.sections.length) {
-        this.checkProgress(false);
+        if (this.checkProgress(false)) yield* turn();
         if (this.currentSectionIndex < 0) this.currentSectionIndex = subrep.firstDetail;
         else this.currentSectionIndex++;
         if (!subrep.lastRecord) {
@@ -1207,6 +1298,7 @@ export class ReportRuntime {
           subrep = this.subReports[this.currentSubReportIndex]!;
           if (subrep.parentSubReport === null) {
             if (subrep.isDataAvailable()) {
+              this.startMainSubReport(subrep);
               subrep.subReportChanged(SubReportEvent.SubReportStart, '');
               subrep.subReportChanged(SubReportEvent.DataChange, '');
               break;
@@ -1506,7 +1598,7 @@ export class ReportRuntime {
         } else subrep.subReportChanged(SubReportEvent.DataChange, '');
       }
       this.fRecordCount++;
-      this.checkProgress(false);
+      if (this.checkProgress(false)) yield* turn();
     }
     return aresult;
   }
@@ -1650,7 +1742,7 @@ export class ReportRuntime {
     this.lastPage = aresult;
     if (this.lastPage) {
       meta.finish();
-      this.checkProgress(true);
+      if (this.checkProgress(true)) yield* turn();
     }
     if (aresult) yield* this.endPrint();
     return aresult;
@@ -2011,7 +2103,7 @@ export class ReportRuntime {
         }
       }
     }
-    const result = yield* wait(connection.query({ sql: sqlsentence, parameters, dataset: dataalias }));
+    const result = yield* this.runQuery(connection, { sql: sqlsentence, parameters, dataset: dataalias });
     const first = result.rows[0];
     if (first === undefined) return Variant.null;
     // Variant.AssignFromObject(reader[0]): the value as the reader gives it, by its type

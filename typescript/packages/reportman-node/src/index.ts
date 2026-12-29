@@ -27,7 +27,7 @@ export {
   SynchronousDataRequiredError,
   isSynchronousDataRequired,
 } from '@reportman/engine';
-export type { ParameterDescription, ParameterInput, ParameterOption } from '@reportman/engine';
+export type { ParameterDescription, ParameterInput, ParameterOption, ReportRunListener, ReportRunProgress, ReportRunStage } from '@reportman/engine';
 export {
   dbxConnections,
   dbxConnectionsCandidates,

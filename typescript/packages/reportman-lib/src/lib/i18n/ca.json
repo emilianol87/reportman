@@ -1722,5 +1722,20 @@
   "CopilotNotInHub": "Aquesta connexió no és al Hub",
   "CopilotLocalSchemasAdminOnly": "Només qui dissenya informes pot editar els esquemes locals",
   "CopilotOverPlan": "Massa gran per al pla gratuït amb la IA al núvol: tria un esquema més petit, fes servir la IA del teu Agent o canvia a un pla de pagament.",
-  "CopilotChooseSubschema": "Tria un subesquema de {{alias}}, o crea'n un amb «Nou esquema local…»: a la IA només li arriba un subesquema."
+  "CopilotChooseSubschema": "Tria un subesquema de {{alias}}, o crea'n un amb «Nou esquema local…»: a la IA només li arriba un subesquema.",
+  "RunProgress_Running": "Calculant l'informe…",
+  "RunProgress_Opening": "Obrint {{dataset}}…",
+  "RunProgress_OpeningData": "Obrint les dades…",
+  "RunProgress_Reading": "Llegint {{dataset}}…",
+  "RunProgress_ReadingRecords": "Llegint {{dataset}}: {{record}} registres",
+  "RunProgress_ProcessingOf": "Processant el registre {{record}} de {{recordCount}} de {{dataset}}",
+  "RunProgress_Processing": "Processant el registre {{record}} de {{dataset}}",
+  "RunProgress_Page": "Pàgina {{page}}",
+  "RunProgress_RenderingOf": "Dibuixant la pàgina {{page}} de {{pageCount}}",
+  "RunProgress_Rendering": "Dibuixant la pàgina {{page}}",
+  "RunProgress_Finishing": "Acabant el document…",
+  "RunProgress_Stop": "Aturar",
+  "RunProgress_Stopping": "S'està aturant…",
+  "RunProgress_Stopped": "Càlcul aturat",
+  "RunProgress_Interrupted": "El servidor ha tallat el càlcul abans d'acabar. Torna-ho a provar."
 }

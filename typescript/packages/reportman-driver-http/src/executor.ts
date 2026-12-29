@@ -8,13 +8,16 @@
 // one. The result is the same, only the transport differs.
 
 import {
+  abortReason,
   CultureInfo,
   formatDouble,
   NamedException,
   NetException,
+  onAbort,
   Translator,
   type QueryParameter,
   type QueryResult,
+  type RunSignal,
 } from '@reportman/engine';
 import { parseJson, toPlain, tryGetProperty, type JsonElement } from './json.js';
 import { databaseBody, executeBody } from './request.js';
@@ -199,8 +202,9 @@ export class HttpAgentExecutor {
     return new NetException('HttpRequestException', endpoint.length > 0 ? `${message} (${endpoint})` : message);
   }
 
-  /** Sends a request and reads its answer as text, within the timeout. */
-  private async send(request: AgentRequest): Promise<AgentAnswer> {
+  /** Sends a request and reads its answer as text, within the timeout; the signal stops it. */
+  private async send(request: AgentRequest, signal?: RunSignal): Promise<AgentAnswer> {
+    if (signal?.aborted) throw abortReason(signal);
     const fetchFn = this.fetchFn;
     if (fetchFn === undefined) throw new NetException('PlatformNotSupportedException', 'There is no fetch on this platform: pass one in the fetch option.');
     const controller = typeof platform.AbortController === 'function' ? new platform.AbortController() : undefined;
@@ -218,23 +222,32 @@ export class HttpAgentExecutor {
       return { status: response.status, text: readContentAsString(bytes, response.headers.get('content-type')) };
     })();
     const limit = this.timeout;
-    if (!(limit > 0) || limit === Infinity || typeof platform.setTimeout !== 'function') return work;
+    const limited = limit > 0 && limit !== Infinity && typeof platform.setTimeout === 'function';
+    if (!limited && signal === undefined) return work;
     let timer: unknown;
     let timedOut = false;
-    const expired = new Promise<never>((_, reject) => {
-      timer = platform.setTimeout!(() => {
-        timedOut = true;
+    let forget = (): void => undefined;
+    const stopped = new Promise<never>((_, reject) => {
+      if (limited)
+        timer = platform.setTimeout!(() => {
+          timedOut = true;
+          controller?.abort();
+          reject(this.timeoutException());
+        }, limit);
+      forget = onAbort(signal, () => {
         controller?.abort();
-        reject(this.timeoutException());
-      }, limit);
+        reject(abortReason(signal!));
+      });
     });
     try {
-      return await Promise.race([work, expired]);
+      return await Promise.race([work, stopped]);
     } catch (e) {
+      if (signal?.aborted) throw abortReason(signal);
       if (timedOut) throw this.timeoutException();
       throw e;
     } finally {
-      platform.clearTimeout?.(timer);
+      forget();
+      if (limited) platform.clearTimeout?.(timer);
       work.catch(() => undefined);
     }
   }
@@ -245,10 +258,10 @@ export class HttpAgentExecutor {
   }
 
   /** ExecuteSqlAsync: runs a query through api/agent/execute and returns its columns and rows. */
-  async execute(sql: string, parameters: readonly QueryParameter[]): Promise<QueryResult> {
+  async execute(sql: string, parameters: readonly QueryParameter[], signal?: RunSignal): Promise<QueryResult> {
     this.checkConfigured();
     const body = executeBody(this.settings.hubDatabaseId, sql, parameters);
-    const answer = await this.send({ url: this.url('api/agent/execute'), method: 'POST', body });
+    const answer = await this.send({ url: this.url('api/agent/execute'), method: 'POST', body }, signal);
     if (answer.status < 200 || answer.status > 299) throw this.failure(answer.status, answer.text);
     return deserializeTable(answer.text);
   }

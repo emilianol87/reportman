@@ -44,6 +44,41 @@ the reports and the database from the request. A report only names a connection 
 the host does not know never opens the connection the report carries (a report is a file anybody
 who designs can write), unless `IDesignerConnections.AllowReportConnections` says so.
 
+## Progress and stop
+
+`POST /api/designer/ExecuteReportStream` is `ExecuteReport` (same body, same permissions) that tells where it is while it
+calculates, as server-sent events:
+
+```
+data: {"progress":{"stage":"Opening","dataset":"ARTIC"}}
+
+data: {"progress":{"stage":"Processing","dataset":"ARTIC","record":3200,"page":41}}
+
+data: {"progress":{"stage":"Rendering","page":12,"pageCount":87}}
+
+data: {"result":{...},"noData":false}
+
+data: [DONE]
+```
+
+The stages are `Opening`, `Reading`, `Processing`, `Rendering` and `Finishing`. What is not known is left out: `recordCount`
+only comes for rows that are already in memory (an Agent, a union), because the engine reads the queries forward only, and
+`pageCount` only when every page was calculated before they began to be drawn. A frame is written every second even if nothing
+changes. The frame before `[DONE]` is the JSON of `ExecuteReport`, with its errors.
+
+Closing the connection stops the calculation in both routes, also while the database has not answered: the query is
+cancelled in the server of the database.
+
+A host that calculates the preview with its own code registers an `IReportPreviewRunner` before `AddReportmanDesigner()`; both
+routes use it, and the permissions, the notices and the stop stay in the package:
+
+```csharp
+builder.Services.AddScoped<IReportPreviewRunner, MyPreviewRunner>();
+```
+
+A program that runs reports with the engine has the same: `report.RunProgress` (an `IProgress<ReportRunProgress>`) and
+`report.RunCancellation` (a `CancellationToken`), before printing.
+
 ## On Linux
 
 The PDF needs `libicu` (as .NET itself), `libfontconfig1` and the fonts of your reports, for example

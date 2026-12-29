@@ -229,6 +229,26 @@ describe('the requests (with a fake fetch)', () => {
     expect(es?.message).toBe('The request was canceled due to the configured HttpClient.Timeout of 0,05 seconds elapsing.');
   });
 
+  it('gives up its request when the signal of the command aborts, with its reason', async () => {
+    const reason = new Error('the user pressed Stop');
+    // With a timeout and without one; the fetch of a platform may not even look at the signal
+    for (const timeout of [60000, 0]) {
+      let signal: unknown;
+      const never: FetchLike = (_url, init) => {
+        signal = init.signal;
+        return new Promise(() => undefined);
+      };
+      const controller = new AbortController();
+      const answer = (await connect('X', { fetch: never, hubDatabaseId: 1, timeout })).query({ ...command('S'), signal: controller.signal });
+      setTimeout(() => controller.abort(reason), 10);
+      await expect(answer).rejects.toBe(reason);
+      expect((signal as { aborted: boolean }).aborted).toBe(true);
+    }
+    const { fetch, calls } = fakeFetch();
+    await expect((await connect('X', { fetch, hubDatabaseId: 1 })).query({ ...command('S'), signal: AbortSignal.abort(reason) })).rejects.toBe(reason);
+    expect(calls).toHaveLength(0);
+  });
+
   it('says why a request got no answer, as HttpRequestException', async () => {
     const failing = (code: string | undefined, message = 'fetch failed'): FetchLike => () =>
       Promise.reject(Object.assign(new TypeError(message), { cause: Object.assign(new Error('inner ' + (code ?? '')), code === undefined ? {} : { code }) }));

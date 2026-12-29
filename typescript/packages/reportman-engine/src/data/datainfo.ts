@@ -24,7 +24,7 @@ import {
 } from './union.js';
 import { NotSupportedYetError } from './errors.js';
 import type { DataValue, ParameterDbType, ParameterValueType, QueryCommand, QueryParameter, QueryResult } from './host.js';
-import { type Op, wait } from './op.js';
+import { type Op, turn, wait } from './op.js';
 import { ReportDataset, ResultReader, ResultView } from './reportdataset.js';
 import type { ReportDatabase } from './databaseinfo.js';
 
@@ -168,6 +168,7 @@ export class ReportDataInfo {
     this.connecting = true;
     try {
       const dbitem = this.getDbItem();
+      yield* this.report.tellOpening(this.alias);
       yield* dbitem.connect();
       this.dataReader = null;
       this.data.currentReader = null;
@@ -183,6 +184,7 @@ export class ReportDataInfo {
         mastersource = this.report.dataInfos[index]!;
         this.report.updateParamsBeforeOpen(index, true);
         yield* mastersource.connect();
+        yield* this.report.tellOpening(this.alias);
       }
       const host = this.report.host;
       const override: QueryResult | undefined =
@@ -307,7 +309,7 @@ export class ReportDataInfo {
       const source = this.report.dataInfos[index]!;
       if (source.data.currentReader === null && source.data.currentView === null) this.report.updateParamsBeforeOpen(index, true);
       yield* source.connect();
-      const data = yield* readUnionSource(source.data);
+      const data = yield* readUnionSource(source);
       if (i === 0 || !model.parallelUnion) {
         client = combineAddDataset(client, data, model.groupUnion, indexFields, this.alias, translator.translateStr(960), ctx);
         originalFields = commonFields;
@@ -356,7 +358,7 @@ export class ReportDataInfo {
       ),
       dataset: this.alias,
     };
-    const result = yield* wait(connection.query(queryCommand));
+    const result = yield* this.report.runQuery(connection, queryCommand);
     if (dbitem.tableResults) {
       this.data.currentView = ResultView.fromResult(result, this.report.locale, this.report.culture);
     } else {
@@ -480,12 +482,14 @@ export function sqlParameterName(sql: string, alias: string): string {
 }
 
 /** ReadUnionSource: the rows of a dataset from its current row to its last one, with its columns. */
-function* readUnionSource(data: ReportDataset): Op<UnionTable> {
+function* readUnionSource(source: ReportDataInfo): Op<UnionTable> {
+  const data = source.data;
   const table: UnionTable = { columns: data.columns.map((c) => ({ name: c.name, type: c.type, maxLength: -1 })), rows: [] };
   while (!data.eof) {
     const row = data.currentRow;
     if (row === null) break;
     table.rows.push([...row.values]);
+    if (source.report.tellReading(source.alias, data)) yield* turn();
     yield* data.next();
   }
   return table;

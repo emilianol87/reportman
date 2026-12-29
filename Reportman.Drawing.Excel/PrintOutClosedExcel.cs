@@ -335,12 +335,14 @@ namespace Reportman.Drawing
         {
             const int MILIS_PROGRESS_DEFAULT = 500;
 
+            nmeta.RunCancellation.ThrowIfCancellationRequested();
+
             DateTime mmlast = System.DateTime.Now;
             TimeSpan difmilis = mmlast - mmfirst;
 #if REPMAN_COMPACT
 			if ((difmilis.Seconds>=(double)MILIS_PROGRESS_DEFAULT/1000) || finished)
 #else
-            if ((difmilis.Milliseconds >= MILIS_PROGRESS_DEFAULT) || finished)
+            if ((difmilis.TotalMilliseconds >= MILIS_PROGRESS_DEFAULT) || finished)
 #endif
             {
                 mmfirst = System.DateTime.Now;

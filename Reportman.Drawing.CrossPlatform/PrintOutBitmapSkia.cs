@@ -104,8 +104,13 @@ namespace Reportman.Drawing.CrossPlatform
             if (!base.Print(meta)) return false;
             int index = FromPage - 1;
             meta.RequestPage(index);
+            // The pages to draw, when there is none left to calculate
+            int? drawcount = null;
+            if (meta.Finished)
+                drawcount = System.Math.Min(ToPage, meta.Pages.CurrentCount) - FromPage + 1;
             while (meta.Pages.CurrentCount > index && index <= ToPage - 1)
             {
+                meta.DrawingPage(index - FromPage + 2, drawcount);
                 MetaPage page = meta.Pages[index];
                 NewPage(meta, page);
                 DrawPage(meta, page);

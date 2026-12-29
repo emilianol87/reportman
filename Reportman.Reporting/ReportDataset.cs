@@ -75,6 +75,32 @@ namespace Reportman.Reporting
         private DataView FCurrentView;
         private DataRowView[] CurrentRowSet;
         private object[] FViewFilter;
+        private int FRecordNumber;
+        /// <summary>
+        /// The record the report has reached in this dataset, from 1 (0 without records). It never goes back:
+        /// <see cref="Prior"/> only looks again at a record that was already counted, on a change of group.
+        /// </summary>
+        public int RecordNumber
+        {
+            get { return FRecordNumber; }
+        }
+        /// <summary>
+        /// The records of this dataset, or null while they are not known: a query is read forward only and never
+        /// ahead to count them, so only a dataset that is in memory knows it.
+        /// </summary>
+        public int? TotalRecords
+        {
+            get
+            {
+                if (FCurrentView == null)
+                    return null;
+                return CurrentRowCount;
+            }
+        }
+        /// <summary>
+        /// Called with the rows read so far while a dataset that needs all of them is read into memory.
+        /// </summary>
+        internal Action<int> OnReadingRows;
         /// <summary>
         /// The list of column size values keyed by column name.
         /// </summary>
@@ -240,6 +266,7 @@ namespace Reportman.Reporting
             FCurrent = 0;
             FBuffer = -1;
             FLastFetched = 0;
+            FRecordNumber = 0;
             DataRow arow;
             if (InMemory && (FCurrentReader != null))
             {
@@ -251,6 +278,8 @@ namespace Reportman.Reporting
                     for (i = 0; i < Columns.Count; i++)
                         values[i] = ColumnValue(Columns[i], FCurrentReader[i]);
                     newRows.Add(values);
+                    if (OnReadingRows != null)
+                        OnReadingRows(newRows.Count);
                     if (OnUpdateDataAsync != null)
                     {
                         var tareaUpdate = OnUpdateDataAsync(this, null, values, this);
@@ -269,6 +298,7 @@ namespace Reportman.Reporting
             {
                 if (FCurrentReader.Read())
                 {
+                    FRecordNumber = 1;
                     arow = NewRow();
                     Rows.Add(arow);
                     for (i = 0; i < Columns.Count; i++)
@@ -302,6 +332,8 @@ namespace Reportman.Reporting
                     FEof = true;
                     FInternalEof = true;
                 }
+                else
+                    FRecordNumber = 1;
             }
         }
         /// <summary>
@@ -473,6 +505,7 @@ namespace Reportman.Reporting
                 FEof = CurrentView.Count == 0;
                 FInternalEof = FEof;
             }
+            FRecordNumber = FEof ? 0 : 1;
             if (OnDataChange != null)
                 OnDataChange(this);
         }
@@ -489,6 +522,7 @@ namespace Reportman.Reporting
                     if (FCurrent < (CurrentRowSet.Length - 1))
                     {
                         FCurrent++;
+                        FRecordNumber = Math.Max(FRecordNumber, FCurrent + 1);
                         if (OnDataChange != null)
                             OnDataChange(this);
                         //                        if ((FEof) && (FCurrent == CurrentRowSet.Length - 1))
@@ -508,6 +542,7 @@ namespace Reportman.Reporting
                     if (FCurrent < FCurrentView.Count - 1)
                     {
                         FCurrent++;
+                        FRecordNumber = Math.Max(FRecordNumber, FCurrent + 1);
                         if (OnDataChange != null)
                             OnDataChange(this);
                         return true;
@@ -538,6 +573,7 @@ namespace Reportman.Reporting
                 FInternalEof = true;
                 return false;
             }
+            FRecordNumber++;
             int i;
             DataRow arow;
             if (Rows.Count < 2)
@@ -609,6 +645,7 @@ namespace Reportman.Reporting
             {
                 CurrentRowSet = FCurrentView.FindRows(FViewFilter);
                 FCurrent = 0;
+                FRecordNumber = CurrentRowSet.Length == 0 ? 0 : 1;
                 if (CurrentRowSet.Length == 0)
                 {
                     FEof = true;

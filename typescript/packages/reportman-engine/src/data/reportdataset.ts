@@ -43,6 +43,11 @@ export class ResultReader {
     return this.pos < this.result.rows.length;
   }
 
+  /** The rows read so far. */
+  get position(): number {
+    return Math.min(this.pos + 1, this.result.rows.length);
+  }
+
   /** reader[i] of the current row. */
   value(i: number): DataValue {
     const row = this.result.rows[this.pos];
@@ -128,6 +133,8 @@ export class ReportDataset implements FieldTable {
   private fLastFetched = 0;
   private fBuffer = 0;
   private fCurrent = 0;
+  /** The furthest row of the view reached (1 the first). */
+  private fReached = 0;
   private fCurrentReader: ResultReader | null = null;
   private fCurrentView: ResultView | null = null;
   /** The rows of the view the filter found (CurrentRowSet; null: every row of the view). */
@@ -183,6 +190,21 @@ export class ReportDataset implements FieldTable {
     if (this.fCurrentReader !== null) return this.rows.length;
     if (this.fCurrentView !== null) return this.currentRowSet !== null ? this.currentRowSet.length : this.fCurrentView.count;
     return 0;
+  }
+
+  /**
+   * The records reached since the dataset opened, 1 the first: a step back (prior) does not take any
+   * away. 0 without rows.
+   */
+  get recordNumber(): number {
+    if (this.fCurrentReader !== null) return this.fCurrentReader.position;
+    return this.fCurrentView !== null ? Math.min(this.fReached, this.viewRows().length) : 0;
+  }
+
+  /** The records of the dataset (the ones the filter found); 0 when it is closed. */
+  get recordTotal(): number {
+    if (this.fCurrentReader !== null) return this.fCurrentReader.result.rows.length;
+    return this.fCurrentView !== null ? this.viewRows().length : 0;
   }
 
   /** A reader or a view is assigned. */
@@ -267,6 +289,7 @@ export class ReportDataset implements FieldTable {
       if (this.fCurrentView === null) throw nullReferenceException();
       this.currentRowSet = this.fCurrentView.findRows(this.fViewFilter);
       this.fCurrent = 0;
+      this.fReached = 1;
       this.fEof = this.currentRowSet.length === 0;
       this.fInternalEof = this.fEof;
     }
@@ -325,6 +348,7 @@ export class ReportDataset implements FieldTable {
       }
     }
     this.fCurrent = 0;
+    this.fReached = 1;
     this.fBuffer = -1;
     this.fLastFetched = 0;
     if (this.fCurrentReader !== null && this.fCurrentView === null) {
@@ -348,6 +372,7 @@ export class ReportDataset implements FieldTable {
   first(): void {
     if (this.fCurrentView === null) throw new Error('First only supported memeory');
     this.fCurrent = 0;
+    this.fReached = 1;
     this.fEof = this.viewRows().length === 0;
     this.fInternalEof = this.fEof;
   }
@@ -362,6 +387,7 @@ export class ReportDataset implements FieldTable {
     if (this.fCurrentView !== null) {
       if (this.fCurrent < this.viewRows().length - 1) {
         this.fCurrent++;
+        if (this.fCurrent >= this.fReached) this.fReached = this.fCurrent + 1;
         yield* this.dataChanged();
         return true;
       }

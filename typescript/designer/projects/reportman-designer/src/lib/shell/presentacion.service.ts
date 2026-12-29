@@ -4,7 +4,10 @@ import { MatDialog, MatDialogRef } from '@angular/material/dialog';
 import { MatSnackBar } from '@angular/material/snack-bar';
 import { BehaviorSubject, firstValueFrom } from 'rxjs';
 import { LoadingModal } from './loading.modal';
+import { RunProgressDialogComponent } from './run-progress-dialog.component';
+import { RunProgressModal } from './run-progress.modal';
 import { TipoConfirmacion } from './tipo-confirmacion';
+import { TranslationService } from '../services/translator.service';
 import { ConfirmDialogComponent, LoadingDialogComponent, PromptDialogComponent } from './shell-dialogs';
 
 export class PeticionConfirmar {
@@ -52,6 +55,7 @@ export interface CierreConfirmable {
 export class PresentacionService {
   private dialog = inject(MatDialog);
   private snack = inject(MatSnackBar);
+  private translator = inject(TranslationService);
 
   /** Narrow screen (phones): the designer uses it to pick larger controls. */
   public readonly estrecha$ = new BehaviorSubject<boolean>(this.computeEstrecha());
@@ -107,6 +111,34 @@ export class PresentacionService {
   public async mostrarLoading(): Promise<LoadingModal> {
     const ref = this.dialog.open(LoadingDialogComponent, { disableClose: true, panelClass: 'rp-loading-dialog', hasBackdrop: true });
     return new LoadingModal(() => ref.close());
+  }
+
+  /**
+   * The window of a running report: it blocks the designer at once and shows itself after half a
+   * second, with what the run says and a button that stops it.
+   */
+  public mostrarProgresoInforme(): RunProgressModal {
+    let ref: MatDialogRef<RunProgressDialogComponent> | undefined = undefined;
+    const run = new RunProgressModal(() => ref?.close());
+    ref = this.dialog.open(RunProgressDialogComponent, {
+      data: run,
+      ariaLabel: this.translator.t('RunProgress_Running'),
+      disableClose: true,
+      autoFocus: 'dialog',
+      restoreFocus: true,
+      width: '360px',
+      maxWidth: '92vw',
+      enterAnimationDuration: 0,
+      exitAnimationDuration: 0,
+      panelClass: 'rp-run-progress-dialog',
+      backdropClass: ['cdk-overlay-dark-backdrop', 'rp-run-progress-backdrop'],
+    });
+    return run;
+  }
+
+  /** Something the person should know that is not an error. */
+  public mostrarAviso(texto: string): void {
+    this.snack.open(texto, undefined, { duration: 3000 });
   }
 
   public async mostrarError(error: any, _toast?: boolean): Promise<void> {

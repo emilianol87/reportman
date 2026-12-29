@@ -21,6 +21,7 @@ export type {
   PrintedMetafile,
   ReportDocument,
   ReportResult,
+  RunWatch,
   StoredReportContent,
   SyntaxCheckResult,
   AiLiveContext,

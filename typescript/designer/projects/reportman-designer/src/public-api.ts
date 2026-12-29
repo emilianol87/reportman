@@ -17,6 +17,7 @@ export * from './lib/shell/ventana';
 export * from './lib/shell/opcion-menu';
 export * from './lib/shell/tipo-confirmacion';
 export * from './lib/shell/loading.modal';
+export * from './lib/shell/run-progress.modal';
 export * from './lib/shell/texto';
 export * from './lib/shell/app-services';
 export * from './lib/shell/shared.module';

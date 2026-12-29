@@ -1,4 +1,5 @@
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Options;
 using Reportman.Reporting;
 
@@ -18,7 +19,8 @@ public static class DesignerServiceCollectionExtensions
     /// <item><see cref="IDesignerAuthorization"/>: what the caller of the request may do.</item>
     /// </list>
     /// Optional: <see cref="IDesignerSchemaSource"/>, the SQL schema the editor and the AI see, when the
-    /// host describes its database better than its catalog does.
+    /// host describes its database better than its catalog does; and <see cref="IReportPreviewRunner"/>, when the
+    /// host calculates the preview its own way.
     /// The host also calls <see cref="EngineSetup.ConfigureFonts"/> at start-up and registers the
     /// ADO.NET providers its direct connections use.
     /// </summary>
@@ -46,6 +48,7 @@ public static class DesignerServiceCollectionExtensions
         services.AddScoped<DatasetColumnsCache>();
         services.AddScoped<SqlSchemaService>();
         services.AddScoped<DesignerService>();
+        services.TryAddScoped<IReportPreviewRunner, ReportPreviewRunner>();
         services.AddScoped<AiContextBuilder>();
         services.AddControllers().AddApplicationPart(typeof(DesignerController).Assembly);
         return services;

@@ -324,6 +324,9 @@ namespace Reportman.Drawing.Forms
                 (fmetapr.Page + 1).ToString("#,##0");
             StatusPage.Text = Translator.TranslateStr(1414) + ": "
             + (fmetapr.MetaFile.Pages.CurrentCount).ToString("#,##0");
+            // The pages are not all of the report
+            if (fmetapr.MetaFile.Stopped)
+                StatusPage.Text = StatusPage.Text + " - " + Translator.TranslateStr(2096);
             if (fmetapr.PagesDrawn > 1)
                 BarStatusEdit.Text = BarStatusEdit.Text +
                     " " + Translator.TranslateStr(1415) + ": " +
@@ -379,6 +382,14 @@ namespace Reportman.Drawing.Forms
             StatusPage.Text = atext;
             if (mainstatus.Visible)
                 mainstatus.Refresh();
+        }
+        // An export, with the progress window of the preview when it has one. False when it was stopped
+        private bool RunOutput(Action work)
+        {
+            if (fmetapr.MetaFile.Run(work))
+                return true;
+            StatusPage.Text = Translator.TranslateStr(2096);
+            return false;
         }
         private void DisableButtons()
         {
@@ -595,11 +606,12 @@ namespace Reportman.Drawing.Forms
                                 if (nextension != ".PDF")
                                     nfilename = nfilename + ".pdf";
                                 prpdf.FileName = nfilename;
-                                prpdf.Print(fmetapr.MetaFile);
+                                RunOutput(delegate { prpdf.Print(fmetapr.MetaFile); });
                             }
                             else
                             {
-                                fmetapr.MetaFile.SaveToFile(saveFileDialog1.FileName, true);
+                                if (!RunOutput(delegate { fmetapr.MetaFile.SaveToFile(saveFileDialog1.FileName, true); }))
+                                    System.IO.File.Delete(saveFileDialog1.FileName);
                             }
                             break;
                         case 6:
@@ -615,11 +627,13 @@ namespace Reportman.Drawing.Forms
                                 fmetapr.MetaFile.Clear();
                                 fmetapr.MetaFile.BeginPrint(prex);
                             }
-                            prex.Print(fmetapr.MetaFile);
+                            RunOutput(delegate { prex.Print(fmetapr.MetaFile); });
                             break;
                         case 8:
                         case 9:
-                            string nresult = PrintOutCSV.ExportToCSV(fmetapr.MetaFile, true, 0, 0, System.Globalization.CultureInfo.CurrentUICulture.TextInfo.ListSeparator, '\"', 5);
+                            string nresult = "";
+                            if (!RunOutput(delegate { nresult = PrintOutCSV.ExportToCSV(fmetapr.MetaFile, true, 0, 0, System.Globalization.CultureInfo.CurrentUICulture.TextInfo.ListSeparator, '\"', 5); }))
+                                break;
                             using (System.IO.FileStream nfstream = new System.IO.FileStream(saveFileDialog1.FileName, System.IO.FileMode.Create, System.IO.FileAccess.Write))
                             {
                                 if (saveFileDialog1.FilterIndex == 8)
@@ -632,7 +646,9 @@ namespace Reportman.Drawing.Forms
                         case 11:
                             bool mono = saveFileDialog1.FilterIndex == 11;
                             string bitmapExtension = System.IO.Path.GetExtension(saveFileDialog1.FileName).ToUpper();
-                            System.Drawing.Bitmap outputImage = PrintOutBitmap.ExportToBitmap(fmetapr.MetaFile, true, 0, 0, mono, 96, 96);
+                            System.Drawing.Bitmap outputImage = null;
+                            if (!RunOutput(delegate { outputImage = PrintOutBitmap.ExportToBitmap(fmetapr.MetaFile, true, 0, 0, mono, 96, 96); }))
+                                break;
                             System.Drawing.Imaging.ImageFormat imageFormat = System.Drawing.Imaging.ImageFormat.Bmp;
                             switch (bitmapExtension)
                             {
@@ -681,7 +697,8 @@ namespace Reportman.Drawing.Forms
                         //prpdf.FileName = filename;
                         prpdf.FileName = "";
                         margs.Filename = filename;
-                        prpdf.Print(fmetapr.MetaFile);
+                        if (!RunOutput(delegate { prpdf.Print(fmetapr.MetaFile); }))
+                            return;
                         margs.Filename = filename;
                         margs.Content = ((System.IO.MemoryStream)prpdf.PDFStream).ToArray();
                         StreamUtil.MemoryStreamToFile((System.IO.MemoryStream)prpdf.PDFStream, filename);

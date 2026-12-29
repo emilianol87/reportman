@@ -1678,5 +1678,20 @@
   "CopilotNotInHub": "Diese Verbindung ist nicht im Hub",
   "CopilotLocalSchemasAdminOnly": "Nur wer Berichte entwirft, kann die lokalen Schemas bearbeiten",
   "CopilotOverPlan": "Zu groß für den kostenlosen Tarif mit der KI in der Cloud: Wählen Sie ein kleineres Schema, nutzen Sie die KI Ihres Agents oder wechseln Sie zu einem kostenpflichtigen Tarif.",
-  "CopilotChooseSubschema": "Wähle ein Unterschema von {{alias}} oder lege eines mit «Neues lokales Schema…» an: die KI erhält nur ein Unterschema."
+  "CopilotChooseSubschema": "Wähle ein Unterschema von {{alias}} oder lege eines mit «Neues lokales Schema…» an: die KI erhält nur ein Unterschema.",
+  "RunProgress_Running": "Bericht wird berechnet…",
+  "RunProgress_Opening": "{{dataset}} wird geöffnet…",
+  "RunProgress_OpeningData": "Daten werden geöffnet…",
+  "RunProgress_Reading": "{{dataset}} wird gelesen…",
+  "RunProgress_ReadingRecords": "{{dataset}} wird gelesen: {{record}} Datensätze",
+  "RunProgress_ProcessingOf": "Datensatz {{record}} von {{recordCount}} aus {{dataset}} wird verarbeitet",
+  "RunProgress_Processing": "Datensatz {{record}} aus {{dataset}} wird verarbeitet",
+  "RunProgress_Page": "Seite {{page}}",
+  "RunProgress_RenderingOf": "Seite {{page}} von {{pageCount}} wird gezeichnet",
+  "RunProgress_Rendering": "Seite {{page}} wird gezeichnet",
+  "RunProgress_Finishing": "Dokument wird fertiggestellt…",
+  "RunProgress_Stop": "Stoppen",
+  "RunProgress_Stopping": "Wird gestoppt…",
+  "RunProgress_Stopped": "Berechnung gestoppt",
+  "RunProgress_Interrupted": "Der Server hat die Berechnung vorzeitig beendet. Versuchen Sie es erneut."
 }

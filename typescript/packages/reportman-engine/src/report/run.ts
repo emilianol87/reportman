@@ -14,7 +14,7 @@ import type { Translator } from '../util/translator.js';
 import type { LocalTimeZone } from '../util/dateformat.js';
 import { Variant } from '../variant/variant.js';
 import { type DataHost, noDataHost } from '../data/host.js';
-import { runAsync } from '../data/op.js';
+import { runAsync, turn } from '../data/op.js';
 import {
   applyDefaults,
   applyParameters,
@@ -24,6 +24,7 @@ import {
   parameterDescriptionsToJson,
 } from '../params/parameters.js';
 import { convertToDotNet } from './convert.js';
+import { type ReportRunListener, type ReportRunProgress, type RunSignal } from './progress.js';
 import { type ReportProgress, ReportRuntime } from './report.js';
 
 /** The options of prepareReport. */
@@ -46,6 +47,17 @@ export interface PrepareReportOptions {
   convertToDotNet?: boolean;
   /** Progress: records and pages so far; return true to cancel (the report fails). */
   onProgress?: ReportProgress;
+  /**
+   * Where the run is, for a progress window: its stage, the dataset, the record and the page
+   * (ReportRunProgress). Called when the stage or the dataset changes and, meanwhile, at most every
+   * half second. What it throws does not stop the run.
+   */
+  onRunProgress?: ReportRunListener;
+  /**
+   * Cancels the run (an AbortSignal): it fails with the reason of the signal, its connections closed. The
+   * query that is running is stopped when its connection can do it (QueryCommand.signal).
+   */
+  signal?: RunSignal;
   /** Run only these subreports (by index) and their child subreports. */
   subReportIndexes?: number[];
   /** The local time zone of the expressions (dates with a zone, the "K" format); UTC by default. */
@@ -115,8 +127,31 @@ export class ReportRun {
       return await f();
     } catch (e) {
       await runAsync(this.runtime.closeAll());
+      // Cancelled: that is what happened, not the error the cancellation left on its way
+      this.runtime.monitor.throwIfAborted();
       throw e;
     }
+  }
+
+  /**
+   * For the device that draws or exports the pages: says where it is (Rendering, Finishing) to who
+   * listens to the run, lets the event loop run when it is time to, and fails with the reason of the
+   * signal when the run was cancelled. As the engine, it says it at most every half second.
+   */
+  async tell(progress: ReportRunProgress): Promise<void> {
+    await this.withCleanup(async () => {
+      const { monitor } = this.runtime;
+      monitor.throwIfAborted();
+      if (monitor.tell(progress.stage, progress.dataset, () => progress) || monitor.turnDue()) {
+        await runAsync(turn());
+        monitor.throwIfAborted();
+      }
+    });
+  }
+
+  /** Whether every page is calculated: then who draws them knows how many there are. */
+  get calculated(): boolean {
+    return this.runtime.lastPage;
   }
 
   /**
@@ -170,6 +205,8 @@ export async function prepareReport(model: Report, options: PrepareReportOptions
     evalHost: options.host ?? defaultHost,
     translator: options.translator,
     onProgress: options.onProgress,
+    onRunProgress: options.onRunProgress,
+    signal: options.signal,
     subReportIndexes: options.subReportIndexes,
     timeZone: options.timeZone,
   });

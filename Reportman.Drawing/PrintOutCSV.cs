@@ -100,6 +100,7 @@ namespace Reportman.Drawing
             // Distribute in rows and columns
             for (int i = frompage; i <= topage; i++)
             {
+                nmeta.DrawingPage(i - frompage + 1, topage - frompage + 1);
                 apage = nmeta.Pages[i];
                 rows.Clear();
                 for (j = 0; j < apage.Objects.Count; j++)
@@ -267,6 +268,7 @@ namespace Reportman.Drawing
             // Distribute in rows and columns
             for (int i = frompage; i <= topage; i++)
             {
+                nmeta.DrawingPage(i - frompage + 1, topage - frompage + 1);
                 apage = nmeta.Pages[i];
                 rows.Clear();
                 for (j = 0; j < apage.Objects.Count; j++)

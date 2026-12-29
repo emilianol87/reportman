@@ -118,6 +118,16 @@ namespace Reportman.Drawing.Forms
             }
         }
         /// <summary>
+        /// Shows where the calculation is, and a button that stops it, when it takes more than half a second (see
+        /// <see cref="RunProgressWindow"/>): opening the data, the pages of the preview and its exports. Off by default:
+        /// the report then runs in another thread, and a program whose functions touch its windows can not have it.
+        /// </summary>
+        public bool ShowProgress;
+        /// <summary>
+        /// True when the last <see cref="Print"/> was stopped before there was anything to see or to print.
+        /// </summary>
+        public bool Stopped { get; private set; }
+        /// <summary>
         /// Specifies the window mode (modal, modeless, etc.) for the preview window.
         /// </summary>
         public PreviewWindowMode WindowMode;
@@ -214,6 +224,30 @@ namespace Reportman.Drawing.Forms
         /// <param name="meta">MetaFile to print</param>
         override public bool Print(MetaFile meta)
         {
+            Stopped = false;
+            if (!ShowProgress)
+                return DoPrint(meta);
+            RunProgressWindow.Attach(meta);
+            try
+            {
+                return DoPrint(meta);
+            }
+            catch (OperationCanceledException) when (meta.RunCancellation.IsCancellationRequested)
+            {
+                Stopped = true;
+                return false;
+            }
+        }
+        // The preparation calculates the pages: stopped there, nothing is shown nor printed by halves
+        private bool PrepareOrStop(MetaFile meta)
+        {
+            bool prepared = PreparePrint(meta);
+            if (ShowProgress)
+                meta.RunCancellation.ThrowIfCancellationRequested();
+            return prepared;
+        }
+        private bool DoPrint(MetaFile meta)
+        {
             overridedriver = null;
             DrawFound = (FPreview && (!SystemPreview));
 
@@ -227,7 +261,7 @@ namespace Reportman.Drawing.Forms
                     {
                         ntextdriver.ForceDriverName = drivername;
                         overridedriver = ntextdriver;
-                        if (PreparePrint(meta))
+                        if (PrepareOrStop(meta))
                         {
                             bool doprint = true;
                             if (ShowPrintDialog)
@@ -283,7 +317,7 @@ namespace Reportman.Drawing.Forms
                     if (!SystemPreview)
                         DisableForwardOnly = true;
                 }
-                if (PreparePrint(meta))
+                if (PrepareOrStop(meta))
                 {
                     bool doprint = true;
                     if (ShowPrintDialog)
